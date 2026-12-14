@@ -5,6 +5,8 @@ Plugin SimHub pour l'éclairage du boîtier de boutons PXN CB1. · Plugin de Sim
 
 **⬇ Download:** [latest release](https://github.com/Nicow-bot/CB1-Cockpit-LEDs/releases/latest) · [OverTake.gg](https://www.overtake.gg/downloads/cb1-cockpit-leds-%E2%80%93-simhub-plugin-for-the-pxn-cb1-lighting.89761/)
 
+![CB1 Cockpit LEDs: overview of the plugin page in SimHub](docs/cb1-cockpit-leds-overview.webp)
+
 [English](#english) · [Français](#français) · [Español](#español)
 
 > Independent project, not affiliated with or endorsed by PXN. "PXN" and "CB1" are used only to say which device this works with.
@@ -149,6 +151,12 @@ Windows 10/11, SimHub 9.x (probado con 9.13.11), PXN CB1 conectado por USB. Ning
 - **¿Un error o una idea?** Abre un [issue](https://github.com/Nicow-bot/CB1-Cockpit-LEDs/issues).
 
 ---
+
+## Screenshot
+
+The plugin page in SimHub, with the CB1 connected and a *toggle* reaction on WIPERS.
+
+![CB1 Cockpit LEDs plugin page in SimHub](docs/plugin-page.webp)
 
 ## Licence
 MIT © 2026 Nicooww — see [LICENSE](LICENSE).
