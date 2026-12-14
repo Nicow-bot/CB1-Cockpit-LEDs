@@ -1,0 +1,614 @@
+﻿// Moteur du plugin : lit les commandes, applique les réactions, la couche « jeu » et l'effet de base,
+// puis envoie la couleur au CB1. Tourne dans son propre fil, indépendamment de SimHub et de l'interface.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+namespace PxnCb1
+{
+    // Button : actif tant qu'appuyé.  Latch : bouton à accrochage, actif tant qu'enclenché.
+    // Position : position d'interrupteur, active tant qu'il y est.  Pulse : cran de molette (impulsion).
+    // Hat : direction du joystick.  Flip : interrupteur qui envoie la même impulsion dans les deux sens.
+    public enum CtlKind { Button, Latch, Position, Pulse, Hat, Flip }
+
+    // Une commande physique du CB1 et sa place dans le dessin (coordonnées du dessin : 340 x 452).
+    public class Cb1Control
+    {
+        public string Id, Shape;   // Shape : round, big, knob, kill, arrowL, arrowR, arrowU, arrowD
+        public CtlKind Kind;
+        public int Byte, Bit, Hat;
+        public double X, Y, Size;
+        public string Cap;         // couleur du capuchon dans le dessin
+        public Cb1Control(string id, CtlKind kind, int b, int bit, string shape, double x, double y, double size, string cap)
+        { Id = id; Kind = kind; Byte = b; Bit = bit; Shape = shape; X = x; Y = y; Size = size; Cap = cap; }
+        public bool IsActive(byte[] r)
+        {
+            if (Kind == CtlKind.Hat) return r[5] == Hat;
+            return (r[Byte] & (1 << Bit)) != 0;
+        }
+    }
+
+    public static class Cb1Layout
+    {
+        public static readonly List<Cb1Control> Controls = Build();
+
+        static Cb1Control HatCtl(string id, int value, string shape, double x, double y)
+        {
+            Cb1Control c = new Cb1Control(id, CtlKind.Hat, 5, 0, shape, x, y, 15, "#5AA0FF");
+            c.Hat = value; return c;
+        }
+
+        // Correspondance relevée avec l'assistant de calibrage (voir BOUTONS.md).
+        static List<Cb1Control> Build()
+        {
+            const string red = "#E8343B", orange = "#F5A623", blue = "#3D7BF0", grey = "#C8CDD3", knob = "#111315", arrow = "#5AA0FF";
+            List<Cb1Control> l = new List<Cb1Control>();
+            // Molettes : appui (octet 4) et crans (octet 3)
+            l.Add(new Cb1Control("ABS_PUSH", CtlKind.Button, 4, 0, "knob", 52, 50, 18, knob));
+            l.Add(new Cb1Control("TC_PUSH", CtlKind.Button, 4, 1, "knob", 138, 50, 18, knob));
+            l.Add(new Cb1Control("ABS_LEFT", CtlKind.Pulse, 3, 4, "arrowL", 24, 50, 11, arrow));
+            l.Add(new Cb1Control("ABS_RIGHT", CtlKind.Pulse, 3, 5, "arrowR", 80, 50, 11, arrow));
+            l.Add(new Cb1Control("TC_LEFT", CtlKind.Pulse, 3, 6, "arrowL", 110, 50, 11, arrow));
+            l.Add(new Cb1Control("TC_RIGHT", CtlKind.Pulse, 3, 7, "arrowR", 166, 50, 11, arrow));
+            // Haut
+            l.Add(new Cb1Control("KILL", CtlKind.Flip, 2, 3, "kill", 198, 50, 30, red));
+            l.Add(new Cb1Control("ENGINE", CtlKind.Button, 2, 2, "big", 278, 52, 34, red));
+            // Bloc de gauche : 2 colonnes x 4 rangées
+            string[] names = { "HANDLE", "CRUISE", "FLASH", "AUDIO", "WIPERS", "MAP", "LIGHT", "TALK" };
+            string[] caps = { red, red, orange, orange, orange, orange, blue, blue };
+            for (int i = 0; i < 8; i++)
+                l.Add(new Cb1Control(names[i], i >= 6 ? CtlKind.Latch : CtlKind.Button, 1, i, "round", i % 2 == 0 ? 62 : 126, 140 + (i / 2) * 58, 21, caps[i]));
+            // Bloc de droite : ESC, ENTER et joystick
+            l.Add(new Cb1Control("ESC", CtlKind.Button, 2, 0, "round", 222, 246, 12, red));
+            l.Add(new Cb1Control("ENTER", CtlKind.Button, 2, 1, "round", 290, 246, 12, red));
+            l.Add(HatCtl("JOY_UP", 1, "arrowU", 256, 280));
+            l.Add(HatCtl("JOY_RIGHT", 3, "arrowR", 294, 318));
+            l.Add(HatCtl("JOY_DOWN", 5, "arrowD", 256, 356));
+            l.Add(HatCtl("JOY_LEFT", 7, "arrowL", 218, 318));
+            // Interrupteurs du bas
+            for (int i = 0; i < 4; i++)
+            {
+                int b = i < 2 ? 2 : 3, bit = i < 2 ? 4 + i * 2 : (i - 2) * 2;
+                double x = 44 + i * 78 + 26;
+                l.Add(new Cb1Control("T" + (i + 1) + "_UP", CtlKind.Position, b, bit, "arrowU", x, 402, 11, grey));
+                l.Add(new Cb1Control("T" + (i + 1) + "_DOWN", CtlKind.Position, b, bit + 1, "arrowD", x, 426, 11, grey));
+            }
+            return l;
+        }
+
+        public static Cb1Control Find(string id) { return Controls.FirstOrDefault(c => c.Id == id); }
+
+        // Anciens identifiants de l'outil PowerShell (« o1.b4 », « sel.3 ») vers les nouveaux.
+        public static string FromLegacyId(string old)
+        {
+            if (string.IsNullOrEmpty(old)) return null;
+            if (old.StartsWith("sel."))
+            {
+                int v; if (!int.TryParse(old.Substring(4), out v)) return null;
+                Cb1Control h = Controls.FirstOrDefault(c => c.Kind == CtlKind.Hat && c.Hat == v);
+                return h == null ? null : h.Id;
+            }
+            if (old.Length == 5 && old[0] == 'o' && old[2] == '.' && old[3] == 'b')
+            {
+                int b = old[1] - '0', bit = old[4] - '0';
+                Cb1Control c = Controls.FirstOrDefault(x => x.Kind != CtlKind.Hat && x.Byte == b && x.Bit == bit);
+                return c == null ? null : c.Id;
+            }
+            return null;
+        }
+    }
+
+    public class Cb1Rule
+    {
+        public string Id;
+        public string Color = "FF0000";
+        public string Action = "Flash";
+    }
+
+    // Réglages enregistrés par SimHub (JSON).
+    public class Cb1Settings
+    {
+        public int R = 0, G = 255, B = 255, Bright = 8;
+        public string Effect = "Fixe";
+        public int Speed = 5;
+        public bool Reactive = true, GameOn = true;
+        public bool GStart = true, GPit = true, GFlags = true, GBlink = true, GAbsTc = true, GFuel = true, GPark = true;
+        public Dictionary<string, string> Colors = new Dictionary<string, string>();   // couleurs du jeu choisies
+        public List<Cb1Rule> Rules = new List<Cb1Rule>();
+        public string Lang = "auto";
+        public bool KillUp;
+        public bool Imported;
+    }
+
+    // Instantané des données de jeu utiles, rempli par le plugin depuis DataUpdate.
+    public class GameSnap
+    {
+        public bool Running;
+        public string Game = "";
+        public double StartSet, StartGo, PitLim, Checkered, Yellow, Blue, Left, Right, Hazard, Abs, Tc, FuelAlert, FuelPct, Park;
+        public long Ticks;
+    }
+
+    public class Cb1Engine
+    {
+        public static readonly string[] Effects = { "Fixe", "Respiration", "Arc-en-ciel", "Clignotement" };
+        public static readonly string[] Actions = { "Flash", "Pulsation", "Maintien", "Clignote tant qu'actif", "Bascule" };
+
+        // Options de jeu et leurs couleurs réglables, avec les valeurs par défaut.
+        public static readonly string[][] GameColorKeys = {
+            new[] { "GStart", "StartSet", "StartGo" }, new[] { "GPit", "Pit" }, new[] { "GFlags", "Yellow", "Blue", "Checkered" },
+            new[] { "GBlink", "Blink" }, new[] { "GAbsTc", "Abs", "Tc" }, new[] { "GFuel", "Fuel" }, new[] { "GPark", "Park" } };
+        public static readonly Dictionary<string, string> DefaultColors = new Dictionary<string, string> {
+            { "StartSet", "FF0000" }, { "StartGo", "00FF00" }, { "Pit", "A000FF" }, { "Yellow", "FFC800" }, { "Blue", "003CFF" },
+            { "Checkered", "FFFFFF" }, { "Blink", "FF5A00" }, { "Abs", "FF7800" }, { "Tc", "00DCFF" }, { "Fuel", "FF0000" }, { "Park", "780000" } };
+
+        [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint p);
+        [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint p);
+
+        const int TickMs = 20;        // fréquence du moteur
+        const int FrameEvery = 5;     // effets : une image toutes les 5 itérations = 10 images/s (le CB1 saccade au-delà)
+        const int ReactGapMs = 40;    // changements imposés (jeu, boutons) : envoyés presque tout de suite
+
+        public readonly Cb1Settings Settings;
+        public readonly object Lock = new object();   // protège Settings.Rules et Settings.Colors
+        readonly Cb1Device dev = new Cb1Device();
+        readonly Stopwatch clock = Stopwatch.StartNew();
+        Thread thread;
+        volatile bool running;
+        volatile GameSnap game;
+        volatile byte[] lastReport;
+
+        // État visible par l'interface
+        public volatile string LastControl = "";
+        public volatile int ShownColor = -1;           // 0xRRGGBB envoyé en dernier, -1 = rien
+        readonly Dictionary<string, double> lastSeen = new Dictionary<string, double>();
+        readonly Dictionary<string, bool> flipState = new Dictionary<string, bool>();
+        readonly object seenLock = new object();
+
+        // Réactions en cours
+        class Overlay { public Cb1Rule Rule; public string Kind; public double Start, End; }
+        readonly List<Overlay> transients = new List<Overlay>();
+        readonly Dictionary<string, double> holds = new Dictionary<string, double>();
+        readonly Dictionary<string, double> toggles = new Dictionary<string, double>();
+        readonly object reactLock = new object();
+        double lastTry = -10, lastBlinkOn = -10;
+        // Démo en cours : écrite par l'interface, lue et terminée par le moteur
+        readonly object demoLock = new object();
+        double demoStart = -1;
+        string demoKey;
+
+        public Cb1Engine(Cb1Settings s)
+        {
+            Settings = s;
+            flipState["KILL"] = s.KillUp;   // position de l'interrupteur à capot gardée d'une session à l'autre
+        }
+
+        public bool Connected { get { return dev.Connected; } }
+        public double Now { get { return clock.Elapsed.TotalSeconds; } }
+        public bool DemoRunning { get { lock (demoLock) return demoStart >= 0; } }
+
+        public void SetGame(GameSnap g) { g.Ticks = DateTime.UtcNow.Ticks; game = g; }
+
+        public GameSnap CurrentGame()
+        {
+            GameSnap g = game;
+            if (g == null || (DateTime.UtcNow.Ticks - g.Ticks) / 1e7 > 1.5) return null;
+            return g;
+        }
+
+        public void Start()
+        {
+            if (running) return;
+            running = true;
+            thread = new Thread(Loop);
+            thread.IsBackground = true;
+            thread.Name = "CB1 LEDs";
+            thread.Priority = ThreadPriority.AboveNormal;
+            thread.Start();
+        }
+
+        public void Stop()
+        {
+            running = false;
+            Thread th = thread;
+            thread = null;
+            // Le fil du moteur remet la couleur de base et ferme le CB1 lui-même en sortant (voir Loop)
+            bool ended = th == null;
+            if (th != null) { try { ended = th.Join(1500); } catch { } }
+            if (!ended) dev.Close();
+        }
+
+        // Démo complète (key = null) ou d'une seule option de jeu (key = "GPit", …).
+        public void StartDemo(string key) { lock (demoLock) { demoKey = key; demoStart = Now; } }
+
+        public string GetColor(string key)
+        {
+            lock (Lock)
+            {
+                string v;
+                if (Settings.Colors != null && Settings.Colors.TryGetValue(key, out v) && !string.IsNullOrEmpty(v)) return v;
+            }
+            string d; return DefaultColors.TryGetValue(key, out d) ? d : "FFFFFF";
+        }
+
+        public void SetColor(string key, int rgb)
+        {
+            lock (Lock)
+            {
+                if (Settings.Colors == null) Settings.Colors = new Dictionary<string, string>();
+                Settings.Colors[key] = rgb.ToString("X6");
+            }
+        }
+
+        // Montre la réaction d'une règle pendant 1,5 s (bouton « Tester »).
+        public void TestRule(Cb1Rule r)
+        {
+            double t = Now;
+            string kind = r.Action == "Flash" || r.Action == "Pulsation" || r.Action == "Clignote tant qu'actif" ? r.Action : "Test";
+            lock (demoLock) demoStart = -1;   // le test se voit même pendant une démo
+            double len = kind == "Flash" ? 0.3 : kind == "Pulsation" ? 0.9 : 1.5;
+            lock (reactLock) transients.Add(new Overlay { Rule = r, Kind = kind, Start = t, End = t + len });
+        }
+
+        // Commande vue active il y a moins de « seconds » (pour l'éclairage du dessin).
+        public bool SeenRecently(string id, double seconds)
+        {
+            lock (seenLock) { double v; return lastSeen.TryGetValue(id, out v) && Now - v < seconds; }
+        }
+
+        // État actuel d'une commande : appuyée, enclenchée, en position (ou position suivie pour l'interrupteur à capot).
+        public bool IsOn(Cb1Control c)
+        {
+            if (c.Kind == CtlKind.Flip) { lock (seenLock) { bool v; return flipState.TryGetValue(c.Id, out v) && v; } }
+            byte[] r = lastReport;
+            return r != null && dev.Connected && c.IsActive(r);
+        }
+
+        // Corrige la position suivie d'un interrupteur à impulsion (flèche inversée).
+        public void FlipCorrect(string id)
+        {
+            bool up;
+            lock (seenLock) { bool v; flipState.TryGetValue(id, out v); up = !v; flipState[id] = up; }
+            if (id == "KILL") Settings.KillUp = up;
+            Cb1Rule rule = GetRule(id);
+            lock (reactLock)
+            {
+                if (up && rule != null && (rule.Action == "Maintien" || rule.Action == "Clignote tant qu'actif")) holds[id] = Now;
+                else holds.Remove(id);
+            }
+        }
+
+        // Commandes dont la réaction « Bascule » est allumée en ce moment.
+        public string[] ActiveToggles()
+        {
+            lock (reactLock) return toggles.Keys.ToArray();
+        }
+
+        public void ClearToggles()
+        {
+            lock (reactLock) toggles.Clear();
+        }
+
+        public Cb1Rule GetRule(string id)
+        {
+            lock (Lock) return Settings.Rules.FirstOrDefault(r => r.Id == id);
+        }
+
+        public void SetRule(Cb1Rule rule)
+        {
+            lock (Lock)
+            {
+                Settings.Rules.RemoveAll(r => r.Id == rule.Id);
+                Settings.Rules.Add(rule);
+            }
+            lock (reactLock) { holds.Remove(rule.Id); toggles.Remove(rule.Id); }
+        }
+
+        public void RemoveRule(string id)
+        {
+            lock (Lock) Settings.Rules.RemoveAll(r => r.Id == id);
+            lock (reactLock) { holds.Remove(id); toggles.Remove(id); }
+        }
+
+        void Loop()
+        {
+            timeBeginPeriod(1);
+            try
+            {
+                double next = clock.Elapsed.TotalMilliseconds, lastSendMs = -1e9;
+                long tick = 0;
+                while (running)
+                {
+                    try { Step(tick, ref lastSendMs); } catch { }
+                    tick++;
+                    next += TickMs;
+                    double wait = next - clock.Elapsed.TotalMilliseconds;
+                    if (wait < -200) next = clock.Elapsed.TotalMilliseconds;
+                    else if (wait > 0) Thread.Sleep((int)Math.Ceiling(wait));
+                }
+            }
+            finally
+            {
+                // En quittant SimHub : on laisse la couleur de base fixe plutôt qu'un état passager (drapeau, noir d'un clignotement…)
+                try
+                {
+                    Cb1Settings s = Settings;
+                    if (dev.Connected) dev.Send((byte)Clamp(s.R), (byte)Clamp(s.G), (byte)Clamp(s.B), (byte)Math.Max(0, Math.Min(8, s.Bright)), true);
+                }
+                catch { }
+                dev.Close();
+                timeEndPeriod(1);
+            }
+        }
+
+        void Step(long tick, ref double lastSendMs)
+        {
+            double t = Now;
+            if (!dev.Connected)
+            {
+                ShownColor = -1;
+                if (t - lastTry < 3) return;
+                lastTry = t;
+                if (!dev.Open()) return;
+                // Nouvel état de référence : tout relâché (le joystick au neutre vaut 0). Le premier rapport reçu
+                // fait donc apparaître les commandes déjà enclenchées (LIGHT, TALK, interrupteurs en position).
+                lock (reactLock) holds.Clear();
+                lastReport = new byte[] { 1, 0, 0, 0, 0, 0 };
+            }
+
+            // 1. Commandes : chaque rapport reçu, dans l'ordre (les crans de molette sont brefs)
+            byte[] r;
+            while (dev.Reports.TryDequeue(out r)) HandleReport(r, t);
+
+            // 2. Effet de base
+            Cb1Settings s = Settings;
+            int R = s.R, G = s.G, B = s.B, L = s.Bright;
+            double period = 0.5 + (10 - s.Speed) * 0.6;
+            switch (s.Effect)
+            {
+                case "Respiration":
+                    {
+                        double f = 0.03 + 0.97 * (1 - Math.Cos(2 * Math.PI * t / period)) / 2;
+                        double k = Math.Pow(f, 2.2);
+                        R = (int)Math.Round(R * k); G = (int)Math.Round(G * k); B = (int)Math.Round(B * k);
+                        break;
+                    }
+                case "Arc-en-ciel":
+                    {
+                        double h = (360 * t / (period * 2)) % 360, x = 1 - Math.Abs((h / 60) % 2 - 1);
+                        double[] c;
+                        switch ((int)(h / 60))
+                        {
+                            case 0: c = new double[] { 1, x, 0 }; break;
+                            case 1: c = new double[] { x, 1, 0 }; break;
+                            case 2: c = new double[] { 0, 1, x }; break;
+                            case 3: c = new double[] { 0, x, 1 }; break;
+                            case 4: c = new double[] { x, 0, 1 }; break;
+                            default: c = new double[] { 1, 0, x }; break;
+                        }
+                        R = (int)Math.Round(c[0] * 255); G = (int)Math.Round(c[1] * 255); B = (int)Math.Round(c[2] * 255);
+                        break;
+                    }
+                case "Clignotement":
+                    if ((t / period) % 1 >= 0.5) L = 0;
+                    break;
+            }
+
+            // 3. Couche jeu (ou démo), puis 4. réaction d'un bouton par-dessus
+            bool forced = false;
+            int lum = s.Bright > 0 ? s.Bright : 8;
+            int gc = -1;
+            double ds; string dk;
+            lock (demoLock) { ds = demoStart; dk = demoKey; }
+            bool demoOn = false;
+            if (ds >= 0)
+            {
+                GameSnap d = DemoSnap(t - ds, dk);
+                if (d == null) { lock (demoLock) if (demoStart == ds) demoStart = -1; }
+                else { gc = GameColor(d, t, true); demoOn = true; }
+            }
+            else if (s.GameOn)
+            {
+                GameSnap g = CurrentGame();
+                if (g != null && g.Running) gc = GameColor(g, t, false);
+            }
+            if (gc >= 0) { R = (gc >> 16) & 255; G = (gc >> 8) & 255; B = gc & 255; L = lum; forced = true; }
+
+            // Une démo lancée depuis la page passe par-dessus les réactions (sinon une bascule allumée la cacherait)
+            Overlay ov = demoOn ? null : CurrentOverlay(t);
+            if (ov != null)
+            {
+                int col = ParseHex(ov.Rule.Color);
+                bool on = true;
+                if (ov.Kind == "Pulsation") on = Math.Floor((t - ov.Start) / 0.15) % 2 == 0;
+                else if (ov.Kind == "Clignote tant qu'actif") on = Math.Floor((t - ov.Start) / 0.25) % 2 == 0;
+                if (on) { R = (col >> 16) & 255; G = (col >> 8) & 255; B = col & 255; } else { R = G = B = 0; }
+                L = lum; forced = true;
+            }
+
+            // 5. Envoi : effets à 10 images/s pile, changements imposés presque tout de suite
+            R = Clamp(R); G = Clamp(G); B = Clamp(B); L = Math.Max(0, Math.Min(8, L));
+            int key = (R << 24) | (G << 16) | (B << 8) | L;
+            double now = clock.Elapsed.TotalMilliseconds;
+            bool frame = tick % FrameEvery == 0;
+            // Toutes les 2 s, la couleur est renvoyée même inchangée : HANDLE + ABS/TC la modifient sur le boîtier lui-même
+            bool refresh = frame && now - lastSendMs > 2000;
+            if ((key != dev.LastKey && (forced ? now - lastSendMs >= ReactGapMs : frame)) || refresh)
+            {
+                if (dev.Send((byte)R, (byte)G, (byte)B, (byte)L, refresh)) lastSendMs = now;
+            }
+            int sent = dev.LastKey;
+            ShownColor = !dev.HasSent ? -1 : ((sent & 0xFF) == 0 ? 0 : (int)((uint)sent >> 8));
+        }
+
+        void HandleReport(byte[] r, double t)
+        {
+            byte[] p = lastReport;
+            lastReport = r;
+            if (p == null) return;   // premier rapport : on ne connaît pas encore l'état précédent
+            foreach (Cb1Control c in Cb1Layout.Controls)
+            {
+                bool was = c.IsActive(p), isNow = c.IsActive(r);
+                if (c.Kind == CtlKind.Button || c.Kind == CtlKind.Pulse || c.Kind == CtlKind.Hat)
+                {
+                    if (isNow) lock (seenLock) lastSeen[c.Id] = t;
+                    if (was == isNow) continue;
+                    if (isNow) { LastControl = c.Id; OnPress(c, t, true); }
+                    else lock (reactLock) holds.Remove(c.Id);
+                }
+                else if (c.Kind == CtlKind.Flip)
+                {
+                    // Même impulsion dans les deux sens : chaque impulsion inverse la position suivie
+                    if (was || !isNow) continue;
+                    bool up;
+                    lock (seenLock) { bool v; flipState.TryGetValue(c.Id, out v); up = !v; flipState[c.Id] = up; lastSeen[c.Id] = t; }
+                    if (c.Id == "KILL") Settings.KillUp = up;
+                    LastControl = c.Id;
+                    OnPress(c, t, up);
+                    if (!up) lock (reactLock) holds.Remove(c.Id);
+                }
+                else
+                {
+                    // Bouton à accrochage ou position d'interrupteur : l'enclencher compte comme un appui
+                    if (was == isNow) continue;
+                    lock (seenLock) lastSeen[c.Id] = t;
+                    if (isNow) { LastControl = c.Id; OnPress(c, t, true); }
+                    else
+                    {
+                        if (c.Kind == CtlKind.Latch) { LastControl = c.Id; OnPress(c, t, false); }
+                        lock (reactLock) holds.Remove(c.Id);
+                    }
+                }
+            }
+        }
+
+        void OnPress(Cb1Control c, double t, bool activeNow)
+        {
+            if (!Settings.Reactive) return;
+            Cb1Rule rule = GetRule(c.Id);
+            if (rule == null) return;
+            lock (reactLock)
+            {
+                switch (rule.Action)
+                {
+                    case "Flash": transients.Add(new Overlay { Rule = rule, Kind = "Flash", Start = t, End = t + 0.3 }); break;
+                    case "Pulsation": transients.Add(new Overlay { Rule = rule, Kind = "Pulsation", Start = t, End = t + 0.9 }); break;
+                    case "Bascule": if (toggles.ContainsKey(c.Id)) toggles.Remove(c.Id); else toggles[c.Id] = t; break;
+                    default:
+                        // Maintien / Clignote : tant que la commande est active (un cran de molette ne dure pas : flash)
+                        if (c.Kind == CtlKind.Pulse) transients.Add(new Overlay { Rule = rule, Kind = "Flash", Start = t, End = t + 0.3 });
+                        else if (activeNow) holds[c.Id] = t;
+                        break;
+                }
+            }
+        }
+
+        Overlay CurrentOverlay(double t)
+        {
+            lock (reactLock)
+            {
+                transients.RemoveAll(o => o.End < t);
+                Overlay best = null;
+                foreach (Overlay o in transients) if (best == null || o.Start > best.Start) best = o;
+                foreach (KeyValuePair<string, double> h in holds)
+                {
+                    Cb1Rule rule = GetRule(h.Key);
+                    if (rule != null && (best == null || h.Value > best.Start)) best = new Overlay { Rule = rule, Kind = rule.Action, Start = h.Value };
+                }
+                foreach (KeyValuePair<string, double> h in toggles)
+                {
+                    Cb1Rule rule = GetRule(h.Key);
+                    if (rule != null && (best == null || h.Value > best.Start)) best = new Overlay { Rule = rule, Kind = "Maintien", Start = h.Value };
+                }
+                return best;
+            }
+        }
+
+        static bool Blink(double t, double half) { return Math.Floor(t / half) % 2 == 0; }
+
+        static int Dim(int c, double f)
+        {
+            return ((int)(((c >> 16) & 255) * f) << 16) | ((int)(((c >> 8) & 255) * f) << 8) | (int)((c & 255) * f);
+        }
+
+        // Couleur imposée par le jeu (0xRRGGBB), ou -1 s'il n'y a rien à signaler.
+        int GameColor(GameSnap g, double t, bool demo)
+        {
+            Cb1Settings s = Settings;
+            if ((demo || s.GStart) && g.StartGo >= 1) return ParseHex(GetColor("StartGo"));
+            if ((demo || s.GStart) && g.StartSet >= 1) return ParseHex(GetColor("StartSet"));
+            if ((demo || s.GPit) && g.PitLim >= 1) { int c = ParseHex(GetColor("Pit")); return Blink(t, 0.25) ? c : Dim(c, 0.15); }
+            if (demo || s.GFlags)
+            {
+                if (g.Checkered >= 1) return Blink(t, 0.3) ? ParseHex(GetColor("Checkered")) : 0;
+                if (g.Yellow >= 1) return ParseHex(GetColor("Yellow"));
+                if (g.Blue >= 1) { int c = ParseHex(GetColor("Blue")); return Blink(t, 0.5) ? c : Dim(c, 0.15); }
+            }
+            if (demo || s.GBlink)
+            {
+                // Clignotant ou warning : la couleur et du noir en alternance (jamais l'effet de base entre deux).
+                // Certains jeux envoient le voyant qui clignote, d'autres un état fixe : le rythme vient d'ici.
+                if (g.Hazard >= 1 || g.Left >= 1 || g.Right >= 1) lastBlinkOn = t;
+                if (t - lastBlinkOn < 0.9) return Blink(t, 0.4) ? ParseHex(GetColor("Blink")) : 0;
+            }
+            if (demo || s.GAbsTc)
+            {
+                if (g.Abs >= 1) return Blink(t, 0.12) ? ParseHex(GetColor("Abs")) : 0;
+                if (g.Tc >= 1) return Blink(t, 0.12) ? ParseHex(GetColor("Tc")) : 0;
+            }
+            if ((demo || s.GFuel) && (g.FuelAlert >= 1 || (g.FuelPct > 0 && g.FuelPct < 8)))
+            {
+                double tq = Math.Floor(t * 10) / 10;   // 10 images/s comme les effets : le CB1 saccade au-delà
+                return Dim(ParseHex(GetColor("Fuel")), 0.15 + 0.85 * (1 - Math.Cos(2 * Math.PI * tq / 1.2)) / 2);
+            }
+            if ((demo || s.GPark) && g.Park >= 1) return ParseHex(GetColor("Park"));
+            return -1;
+        }
+
+        // Démo sans jeu : complète (17 s) ou d'une seule option (3 à 4,5 s).
+        static GameSnap DemoSnap(double e, string key)
+        {
+            GameSnap h = new GameSnap { Running = true, Game = "Démo" };
+            if (key == null)
+            {
+                if (e < 2) h.StartSet = 1;
+                else if (e < 3) h.StartGo = 1;
+                else if (e < 5) h.PitLim = 1;
+                else if (e < 7) h.Yellow = 1;
+                else if (e < 9) h.Blue = 1;
+                else if (e < 11) h.Left = (e * 2.5) % 2 < 1 ? 1 : 0;
+                else if (e < 12.5) h.Abs = 1;
+                else if (e < 14) h.Tc = 1;
+                else if (e < 15.5) h.FuelAlert = 1;
+                else if (e < 17) h.Checkered = 1;
+                else return null;
+                return h;
+            }
+            switch (key)
+            {
+                case "GStart": if (e >= 3) return null; if (e < 1.8) h.StartSet = 1; else h.StartGo = 1; break;
+                case "GPit": if (e >= 3) return null; h.PitLim = 1; break;
+                case "GFlags": if (e >= 4.5) return null; if (e < 1.5) h.Yellow = 1; else if (e < 3) h.Blue = 1; else h.Checkered = 1; break;
+                case "GBlink": if (e >= 3) return null; h.Left = (e * 2.5) % 2 < 1 ? 1 : 0; break;
+                case "GAbsTc": if (e >= 3) return null; if (e < 1.5) h.Abs = 1; else h.Tc = 1; break;
+                case "GFuel": if (e >= 3.6) return null; h.FuelAlert = 1; break;
+                case "GPark": if (e >= 3) return null; h.Park = 1; break;
+                default: return null;
+            }
+            return h;
+        }
+
+        static int Clamp(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+
+        public static int ParseHex(string hex)
+        {
+            int v;
+            if (hex != null && int.TryParse(hex.TrimStart('#'), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out v)) return v & 0xFFFFFF;
+            return 0xFF0000;
+        }
+    }
+}

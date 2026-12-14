@@ -152,6 +152,11 @@ Windows 10/11, SimHub 9.x (probado con 9.13.11), PXN CB1 conectado por USB. Ning
 
 ---
 
+## Build from source
+`build.cmd` compiles `src\*.cs` with the .NET Framework 4 compiler that ships with Windows, against your SimHub install (set `SIMHUB_DIR` if SimHub is not in `C:\Program Files (x86)\SimHub`). Output: `CB1Leds.dll`.
+
+Pull requests are welcome. For bigger changes, please open an issue first.
+
 ## Screenshot
 
 The plugin page in SimHub, with the CB1 connected and a *toggle* reaction on WIPERS.

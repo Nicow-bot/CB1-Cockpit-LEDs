@@ -1,0 +1,173 @@
+﻿// Plugin SimHub « CB1 LEDs » : pilote l'éclairage du PXN CB1 (couleur, effets, réactions aux boutons, couleurs selon le jeu).
+// Projet indépendant, non affilié à PXN. Remplace l'ancien outil externe et le plugin « CB1 LEDs Bridge ».
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Windows;
+using System.Windows.Media;
+using GameReaderCommon;
+using SimHub.Plugins;
+
+[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyTitle("CB1 Cockpit LEDs")]
+[assembly: System.Reflection.AssemblyProduct("CB1 Cockpit LEDs")]
+
+namespace PxnCb1
+{
+    [PluginDescription("Lighting for the PXN CB1 button box: colour, effects, button reactions and game colours. Independent project, not affiliated with PXN.")]
+    [PluginAuthor("CB1 Cockpit LEDs")]
+    [PluginName(Cb1LedsPlugin.Title)]
+    public class Cb1LedsPlugin : IPlugin, IDataPlugin, IWPFSettingsV2
+    {
+        const string ParkingBrakeEts2 = "DataCorePlugin.GameRawData.TruckValues.CurrentValues.MotorValues.BrakeValues.ParkingBrake";
+
+        public PluginManager PluginManager { get; set; }
+        public Cb1Settings Settings;
+        public Cb1Engine Engine;
+        DateTime lastGame = DateTime.MinValue;
+
+        public ImageSource PictureIcon { get { return MakeIcon(); } }
+        public const string Title = "CB1 Cockpit LEDs";
+        public string LeftMenuTitle { get { return Title; } }
+
+        public void Init(PluginManager pluginManager)
+        {
+            if (Engine != null) { Engine.Stop(); Engine = null; }
+            try { Settings = this.ReadCommonSettings<Cb1Settings>("GeneralSettings", () => new Cb1Settings()); } catch { Settings = null; }
+            if (Settings == null) Settings = new Cb1Settings();   // fichier de réglages illisible : valeurs par défaut
+            if (Settings.Rules == null) Settings.Rules = new List<Cb1Rule>();
+            Settings.Rules.RemoveAll(r => r == null || string.IsNullOrEmpty(r.Id));
+            foreach (Cb1Rule r in Settings.Rules)
+            {
+                if (string.IsNullOrEmpty(r.Color)) r.Color = "FF0000";
+                if (Array.IndexOf(Cb1Engine.Actions, r.Action) < 0) r.Action = "Flash";
+            }
+            if (Array.IndexOf(Cb1Engine.Effects, Settings.Effect) < 0) Settings.Effect = "Fixe";
+            if (Settings.Colors == null) Settings.Colors = new Dictionary<string, string>();
+            if (string.IsNullOrEmpty(Settings.Lang)) Settings.Lang = "auto";
+            ImportLegacy();
+            Engine = new Cb1Engine(Settings);
+            Engine.Start();
+        }
+
+        public void End(PluginManager pluginManager)
+        {
+            if (Engine != null) Engine.Stop();
+            Save();
+        }
+
+        public void Save()
+        {
+            if (Settings == null) return;
+            object lk = Engine != null ? Engine.Lock : new object();
+            lock (lk) this.SaveCommonSettings("GeneralSettings", Settings);
+        }
+
+        public System.Windows.Controls.Control GetWPFSettingsControl(PluginManager pluginManager)
+        {
+            return new Cb1SettingsControl(this);
+        }
+
+        // Appelé à chaque mise à jour des données de jeu : on en garde un instantané, 30 fois par seconde au plus.
+        public void DataUpdate(PluginManager pluginManager, ref GameData data)
+        {
+            if (Engine == null) return;
+            DateTime now = DateTime.UtcNow;
+            if ((now - lastGame).TotalMilliseconds < 33) return;
+            lastGame = now;
+            try
+            {
+                GameSnap g = new GameSnap();
+                g.Running = data.GameRunning && !data.GamePaused && !data.GameInMenu;
+                g.Game = data.GameName ?? "";
+                StatusDataBase d = data.NewData;
+                if (g.Running && d != null)
+                {
+                    g.StartSet = N(d.StartLightsSet); g.StartGo = N(d.StartLightsGo);
+                    g.PitLim = N(d.PitLimiterOn);
+                    g.Checkered = N(d.Flag_Checkered); g.Yellow = N(d.Flag_Yellow); g.Blue = N(d.Flag_Blue);
+                    g.Left = N(d.TurnIndicatorLeft); g.Right = N(d.TurnIndicatorRight); g.Hazard = N(d.HazardLightsActive);
+                    g.Abs = N(d.ABSActive); g.Tc = N(d.TCActive);
+                    g.FuelAlert = N(d.CarSettings_FuelAlertActive); g.FuelPct = N(d.FuelPercent);
+                    object park = null;
+                    try { park = pluginManager.GetPropertyValue(ParkingBrakeEts2); } catch { }
+                    g.Park = N(park);
+                }
+                Engine.SetGame(g);
+            }
+            catch { }
+        }
+
+        static double N(object o)
+        {
+            if (o == null) return 0;
+            try { return Convert.ToDouble(o, CultureInfo.InvariantCulture); } catch { return 0; }
+        }
+
+        // Reprise unique des réglages de l'ancien outil, s'ils ont été déposés dans PluginsData\CB1Leds-import.json.
+        void ImportLegacy()
+        {
+            if (Settings.Imported) return;
+            try
+            {
+                string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "PluginsData", "CB1Leds-import.json");
+                if (!File.Exists(path)) return;
+                System.Web.Script.Serialization.JavaScriptSerializer js = new System.Web.Script.Serialization.JavaScriptSerializer();
+                Dictionary<string, object> j = js.Deserialize<Dictionary<string, object>>(File.ReadAllText(path));
+                Settings.R = GetInt(j, "R", Settings.R); Settings.G = GetInt(j, "G", Settings.G); Settings.B = GetInt(j, "B", Settings.B);
+                Settings.Bright = GetInt(j, "Bright", Settings.Bright); Settings.Speed = GetInt(j, "Speed", Settings.Speed);
+                if (j.ContainsKey("Effect") && j["Effect"] != null) Settings.Effect = j["Effect"].ToString();
+                Settings.Reactive = GetBool(j, "Reactive", Settings.Reactive); Settings.GameOn = GetBool(j, "GameOn", Settings.GameOn);
+                Settings.GStart = GetBool(j, "GStart", true); Settings.GPit = GetBool(j, "GPit", true); Settings.GFlags = GetBool(j, "GFlags", true);
+                Settings.GBlink = GetBool(j, "GBlink", true); Settings.GAbsTc = GetBool(j, "GAbsTc", true); Settings.GFuel = GetBool(j, "GFuel", true);
+                Settings.GPark = GetBool(j, "GPark", true);
+                if (j.ContainsKey("Rules") && j["Rules"] is IEnumerable)
+                {
+                    foreach (object o in (IEnumerable)j["Rules"])
+                    {
+                        Dictionary<string, object> r = o as Dictionary<string, object>;
+                        if (r == null || !r.ContainsKey("Id")) continue;
+                        string id = Cb1Layout.FromLegacyId(Convert.ToString(r["Id"]));
+                        if (id == null) continue;
+                        Cb1Rule rule = new Cb1Rule { Id = id };
+                        if (r.ContainsKey("Color") && r["Color"] != null) rule.Color = r["Color"].ToString();
+                        if (r.ContainsKey("Action") && r["Action"] != null) rule.Action = r["Action"].ToString();
+                        Settings.Rules.RemoveAll(x => x.Id == id);
+                        Settings.Rules.Add(rule);
+                    }
+                }
+                Settings.Imported = true;
+                this.SaveCommonSettings("GeneralSettings", Settings);
+            }
+            catch { }
+        }
+
+        static int GetInt(Dictionary<string, object> j, string k, int def)
+        {
+            if (!j.ContainsKey(k) || j[k] == null) return def;
+            try { return Convert.ToInt32(j[k], CultureInfo.InvariantCulture); } catch { return def; }
+        }
+
+        static bool GetBool(Dictionary<string, object> j, string k, bool def)
+        {
+            if (!j.ContainsKey(k) || j[k] == null) return def;
+            try { return Convert.ToBoolean(j[k], CultureInfo.InvariantCulture); } catch { return def; }
+        }
+
+        // Icône du menu de gauche (24 x 24, blanc) : le boîtier et ses boutons.
+        static ImageSource MakeIcon()
+        {
+            DrawingGroup g = new DrawingGroup();
+            g.Children.Add(new GeometryDrawing(Brushes.Transparent, null, new RectangleGeometry(new Rect(0, 0, 24, 24))));
+            g.Children.Add(new GeometryDrawing(null, new Pen(Brushes.White, 1.6), new RectangleGeometry(new Rect(3.5, 2.5, 17, 19), 3, 3)));
+            for (int i = 0; i < 6; i++)
+                g.Children.Add(new GeometryDrawing(Brushes.White, null, new EllipseGeometry(new Point(8.5 + (i % 2) * 7, 7.5 + (i / 2) * 4.5), 1.7, 1.7)));
+            DrawingImage img = new DrawingImage(g);
+            img.Freeze();
+            return img;
+        }
+    }
+}
