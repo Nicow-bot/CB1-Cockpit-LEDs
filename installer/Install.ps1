@@ -57,6 +57,9 @@ try {
     $target = Join-Path $sh 'CB1Leds.dll'
     if ($Uninstall) {
         if (Test-Path $target) { Remove-Item $target -Force }
+        # "PXN CB1" SimHub device definition written by the plugin
+        $def = Join-Path $sh 'DevicesDefinitions\User\PXN CB1'
+        if (Test-Path (Join-Path $def 'device.json')) { Remove-Item $def -Recurse -Force }
         Show-Box (Get-Text "CB1 Cockpit LEDs a été désinstallé.`nTes réglages restent dans PluginsData\Common (fichier Cb1LedsPlugin.GeneralSettings.json) si tu le réinstalles un jour." "CB1 Cockpit LEDs has been uninstalled.`nYour settings stay in PluginsData\Common (Cb1LedsPlugin.GeneralSettings.json) in case you reinstall it." "CB1 Cockpit LEDs se ha desinstalado.`nTus ajustes se quedan en PluginsData\Common (Cb1LedsPlugin.GeneralSettings.json) por si lo reinstalas.") | Out-Null
         exit 0
     }

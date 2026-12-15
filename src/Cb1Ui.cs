@@ -27,6 +27,9 @@ namespace PxnCb1
         Border toggleBox;
         Border preview, baseSwatch;
         Slider speed;
+        Cb1SourcePanel source;
+        StackPanel gamePanel;
+        CheckBox reactive;
         bool dirty;
         DateTime dirtySince;
 
@@ -107,7 +110,7 @@ namespace PxnCb1
             tp.Children.Add(toggleText);
             toggleBox = new Border { Background = BrushOf("#8A2A12"), CornerRadius = new CornerRadius(5), Padding = new Thickness(8, 6, 8, 6), Margin = new Thickness(0, 4, 0, 4), MaxWidth = 340, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed, Child = tp };
             left.Children.Add(toggleBox);
-            CheckBox reactive = new CheckBox { Content = Loc.T("reactOn"), IsChecked = S.Reactive, Margin = new Thickness(0, 8, 0, 0) };
+            reactive = new CheckBox { Content = Loc.T("reactOn"), IsChecked = S.Reactive, Margin = new Thickness(0, 8, 0, 0) };
             reactive.Checked += delegate { S.Reactive = true; Changed(); };
             reactive.Unchecked += delegate { S.Reactive = false; E.ClearToggles(); Changed(); };
             left.Children.Add(reactive);
@@ -120,6 +123,9 @@ namespace PxnCb1
 
             // Colonne de droite : couleur, effets, jeu
             StackPanel right = new StackPanel { MinWidth = 320, MaxWidth = 500, HorizontalAlignment = HorizontalAlignment.Left };
+            right.Children.Add(Header(Loc.T("source")));
+            source = new Cb1SourcePanel(() => plugin, Changed);
+            right.Children.Add(source);
             right.Children.Add(Header(Loc.T("baseColor")));
             StackPanel row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
             baseSwatch = new Border { Width = 46, Height = 30, CornerRadius = new CornerRadius(5), BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center };
@@ -158,15 +164,18 @@ namespace PxnCb1
             right.Children.Add(prevRow);
 
             right.Children.Add(Header(Loc.T("game")));
+            // Greyed out when the SimHub device alone drives the CB1
+            gamePanel = new StackPanel();
             CheckBox gameOn = new CheckBox { Content = Loc.T("gameOn"), IsChecked = S.GameOn, Margin = new Thickness(0, 0, 0, 4) };
             gameOn.Checked += delegate { S.GameOn = true; Changed(); };
             gameOn.Unchecked += delegate { S.GameOn = false; Changed(); };
-            right.Children.Add(gameOn);
-            right.Children.Add(Note(Loc.T("gameHelp"), 0.7, 480));
-            foreach (string[] opt in Cb1Engine.GameColorKeys) right.Children.Add(GameRow(opt));
+            gamePanel.Children.Add(gameOn);
+            gamePanel.Children.Add(Note(Loc.T("gameHelp"), 0.7, 480));
+            foreach (string[] opt in Cb1Engine.GameColorKeys) gamePanel.Children.Add(GameRow(opt));
             Button demo = new Button { Content = Loc.T("demo"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 4), Padding = new Thickness(10, 4, 10, 4) };
             demo.Click += delegate { E.StartDemo(null); };
-            right.Children.Add(demo);
+            gamePanel.Children.Add(demo);
+            right.Children.Add(gamePanel);
             gameStatus = new TextBlock { Opacity = 0.8, TextWrapping = TextWrapping.Wrap };
             right.Children.Add(gameStatus);
             right.Children.Add(Note(Loc.T("layers"), 0.6, 480));
@@ -357,6 +366,11 @@ namespace PxnCb1
             status.Text = Loc.T(on ? "connected" : "notfound");
             status.Foreground = on ? BrushOf("#3CC46B") : BrushOf("#E8584F");
 
+            source.Refresh();
+            bool deviceOnly = S.LedSource == Cb1Engine.SrcDevice;
+            gamePanel.IsEnabled = !deviceOnly;
+            reactive.IsEnabled = !deviceOnly;
+
             baseSwatch.Background = BrushOf((S.R << 16) | (S.G << 8) | S.B);
             int shown = E.ShownColor;
             preview.Background = shown < 0 ? Brushes.Transparent : BrushOf(shown);
@@ -485,6 +499,124 @@ namespace PxnCb1
             sp.Children.Add(btns);
             w.Content = sp;
             w.ShowDialog();
+        }
+
+        internal static SolidColorBrush Brush(string hex) { return BrushOf(hex); }
+    }
+
+    // "Effects source" choice and the SimHub device's state. Used on the plugin page and in the
+    // CB1 Cockpit LEDs tab of the PXN CB1 device in SimHub.
+    public class Cb1SourcePanel : StackPanel
+    {
+        readonly Func<Cb1LedsPlugin> plugin;
+        readonly Action changed;
+        readonly ComboBox combo;
+        readonly TextBlock help, state;
+        bool syncing;
+        int loadedState = -2;              // Cb1DeviceDefinition.LoadedInSimHub, cached
+        DateTime loadedChecked = DateTime.MinValue;
+
+        public Cb1SourcePanel(Func<Cb1LedsPlugin> plugin, Action changed)
+        {
+            this.plugin = plugin;
+            this.changed = changed;
+            combo = new ComboBox { Width = 300, HorizontalAlignment = HorizontalAlignment.Left };
+            foreach (string src in Cb1Engine.Sources) combo.Items.Add(new ComboBoxItem { Content = Loc.T("src." + src), Tag = src });
+            combo.SelectionChanged += delegate { OnPicked(); };
+            Children.Add(combo);
+            help = new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 480, HorizontalAlignment = HorizontalAlignment.Left, Opacity = 0.7, Margin = new Thickness(0, 4, 0, 2), FontSize = 11.5 };
+            Children.Add(help);
+            state = new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 480, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 2, 0, 4), FontSize = 11.5 };
+            Children.Add(state);
+            Refresh();
+        }
+
+        void OnPicked()
+        {
+            if (syncing) return;
+            Cb1LedsPlugin p = plugin();
+            ComboBoxItem it = combo.SelectedItem as ComboBoxItem;
+            if (p == null || p.Settings == null || it == null || (string)it.Tag == p.Settings.LedSource) return;
+            p.Settings.LedSource = (string)it.Tag;
+            // A lit toggle reaction would otherwise come back when switching back from "device only"
+            if (p.Settings.LedSource == Cb1Engine.SrcDevice && p.Engine != null) p.Engine.ClearToggles();
+            changed();
+            Refresh();
+        }
+
+        // Follows a change made on the other page, and updates the SimHub device's state.
+        public void Refresh()
+        {
+            Cb1LedsPlugin p = plugin();
+            IsEnabled = p != null && p.Settings != null;
+            if (!IsEnabled) return;
+            string src = p.Settings.LedSource;
+            ComboBoxItem cur = combo.SelectedItem as ComboBoxItem;
+            if (cur == null || (string)cur.Tag != src)
+            {
+                syncing = true;
+                combo.SelectedItem = combo.Items.Cast<ComboBoxItem>().FirstOrDefault(x => (string)x.Tag == src);
+                syncing = false;
+            }
+            help.Text = Loc.T("srcHelp." + src);
+
+            int c;
+            string text, color = "#E8A23A";
+            if (Cb1SimHubFeed.TryGet(out c))
+            {
+                text = c == 0 ? Loc.T("sh.dark") : Loc.F("sh.live", "#" + c.ToString("X6"));
+                color = "#3CC46B";
+            }
+            else if (Cb1SimHubFeed.DeviceAdded) text = Loc.T(Cb1SimHubFeed.AttachFailed ? "sh.fail" : "sh.idle");
+            else
+            {
+                if ((DateTime.Now - loadedChecked).TotalSeconds > 2)
+                {
+                    loadedChecked = DateTime.Now;
+                    // Also catches a SimHub too old for the device API (fails when the method is compiled)
+                    try { loadedState = Cb1DeviceDefinition.LoadedInSimHub(p.PluginManager); } catch { loadedState = -1; }
+                }
+                if (loadedState == 1) text = Loc.T("sh.add");
+                else if (loadedState == 0 || Cb1DeviceDefinition.WrittenThisSession) text = Loc.T("sh.restart");
+                else text = Loc.T("sh.unknown");
+            }
+            state.Text = text;
+            state.Foreground = Cb1SettingsControl.Brush(color);
+            state.Opacity = src == Cb1Engine.SrcPlugin ? 0.6 : 1;
+        }
+    }
+
+    // Tab of the PXN CB1 device in SimHub › Devices.
+    public class Cb1DeviceTab : UserControl
+    {
+        readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+
+        public Cb1DeviceTab()
+        {
+            StackPanel sp = new StackPanel { Margin = new Thickness(14) };
+            sp.Children.Add(new TextBlock { Text = Cb1LedsPlugin.Title, FontSize = 18, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) });
+            TextBlock missing = new TextBlock { Text = Loc.T("devTabNoPlugin"), TextWrapping = TextWrapping.Wrap, MaxWidth = 480, HorizontalAlignment = HorizontalAlignment.Left, Foreground = Cb1SettingsControl.Brush("#E8584F"), Margin = new Thickness(0, 0, 0, 6) };
+            sp.Children.Add(missing);
+            sp.Children.Add(new TextBlock { Text = Loc.T("devTabIntro"), TextWrapping = TextWrapping.Wrap, MaxWidth = 480, HorizontalAlignment = HorizontalAlignment.Left, Opacity = 0.8, Margin = new Thickness(0, 0, 0, 10) });
+            sp.Children.Add(new TextBlock { Text = Loc.T("source").ToUpperInvariant(), FontWeight = FontWeights.Bold, FontSize = 13, Margin = new Thickness(0, 0, 0, 6), Opacity = 0.9 });
+            // Always the running plugin: SimHub keeps this tab across plugin reloads
+            Cb1SourcePanel panel = new Cb1SourcePanel(() => Cb1LedsPlugin.Current, delegate
+            {
+                Cb1LedsPlugin p = Cb1LedsPlugin.Current;
+                if (p != null) p.Save();
+            });
+            sp.Children.Add(panel);
+            Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = sp };
+
+            Action refresh = () =>
+            {
+                missing.Visibility = Cb1LedsPlugin.Current == null ? Visibility.Visible : Visibility.Collapsed;
+                panel.Refresh();
+            };
+            refresh();
+            timer.Tick += delegate { refresh(); };
+            Loaded += delegate { timer.Start(); };
+            Unloaded += delegate { timer.Stop(); };
         }
     }
 }
