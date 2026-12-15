@@ -122,6 +122,7 @@ namespace PxnCb1
         public string Lang = "auto";
         public bool KillUp;
         public bool Imported;
+        public string LedSource = Cb1Engine.SrcPlugin;   // where the colour comes from: see Cb1Engine.Sources
     }
 
     // Instantané des données de jeu utiles, rempli par le plugin depuis DataUpdate.
@@ -137,6 +138,12 @@ namespace PxnCb1
     {
         public static readonly string[] Effects = { "Fixe", "Respiration", "Arc-en-ciel", "Clignotement" };
         public static readonly string[] Actions = { "Flash", "Pulsation", "Maintien", "Clignote tant qu'actif", "Bascule" };
+
+        // LED source. Plugin: this plugin only, the SimHub device is ignored.
+        // Device: the PXN CB1 device's effects in SimHub (base effect while SimHub is not driving it).
+        // Combined: base effect < SimHub device (while it lights the LED) < game colours < button reactions.
+        public const string SrcPlugin = "Plugin", SrcDevice = "Device", SrcCombined = "Combined";
+        public static readonly string[] Sources = { SrcPlugin, SrcDevice, SrcCombined };
 
         // Options de jeu et leurs couleurs réglables, avec les valeurs par défaut.
         public static readonly string[][] GameColorKeys = {
@@ -398,9 +405,18 @@ namespace PxnCb1
                     break;
             }
 
-            // 3. Couche jeu (ou démo), puis 4. réaction d'un bouton par-dessus
+            // 3. SimHub device (Device / Combined), 4. game layer (or demo), then 5. a button reaction on top
             bool forced = false;
             int lum = s.Bright > 0 ? s.Bright : 8;
+            string src = s.LedSource;
+            bool deviceOnly = src == SrcDevice;
+            int sh;
+            // Device: SimHub's colour, black included. Combined: only while SimHub lights the LED.
+            // When SimHub is not driving the device (not added, disabled), the base effect stays.
+            if (src != SrcPlugin && Cb1SimHubFeed.TryGet(out sh) && (deviceOnly || sh != 0))
+            {
+                R = (sh >> 16) & 255; G = (sh >> 8) & 255; B = sh & 255; L = lum; forced = true;
+            }
             int gc = -1;
             double ds; string dk;
             lock (demoLock) { ds = demoStart; dk = demoKey; }
@@ -411,7 +427,7 @@ namespace PxnCb1
                 if (d == null) { lock (demoLock) if (demoStart == ds) demoStart = -1; }
                 else { gc = GameColor(d, t, true); demoOn = true; }
             }
-            else if (s.GameOn)
+            else if (s.GameOn && !deviceOnly)
             {
                 GameSnap g = CurrentGame();
                 if (g != null && g.Running) gc = GameColor(g, t, false);
@@ -419,7 +435,8 @@ namespace PxnCb1
             if (gc >= 0) { R = (gc >> 16) & 255; G = (gc >> 8) & 255; B = gc & 255; L = lum; forced = true; }
 
             // Une démo lancée depuis la page passe par-dessus les réactions (sinon une bascule allumée la cacherait)
-            Overlay ov = demoOn ? null : CurrentOverlay(t);
+            // Device only: button reactions are paused, only the editor's "Test" still shows.
+            Overlay ov = demoOn ? null : CurrentOverlay(t, deviceOnly);
             if (ov != null)
             {
                 int col = ParseHex(ov.Rule.Color);
@@ -430,7 +447,7 @@ namespace PxnCb1
                 L = lum; forced = true;
             }
 
-            // 5. Envoi : effets à 10 images/s pile, changements imposés presque tout de suite
+            // 6. Envoi : effets à 10 images/s pile, changements imposés presque tout de suite
             R = Clamp(R); G = Clamp(G); B = Clamp(B); L = Math.Max(0, Math.Min(8, L));
             int key = (R << 24) | (G << 16) | (B << 8) | L;
             double now = clock.Elapsed.TotalMilliseconds;
@@ -488,7 +505,7 @@ namespace PxnCb1
 
         void OnPress(Cb1Control c, double t, bool activeNow)
         {
-            if (!Settings.Reactive) return;
+            if (!Settings.Reactive || Settings.LedSource == SrcDevice) return;
             Cb1Rule rule = GetRule(c.Id);
             if (rule == null) return;
             lock (reactLock)
@@ -507,13 +524,14 @@ namespace PxnCb1
             }
         }
 
-        Overlay CurrentOverlay(double t)
+        Overlay CurrentOverlay(double t, bool transientsOnly)
         {
             lock (reactLock)
             {
                 transients.RemoveAll(o => o.End < t);
                 Overlay best = null;
                 foreach (Overlay o in transients) if (best == null || o.Start > best.Start) best = o;
+                if (transientsOnly) return best;
                 foreach (KeyValuePair<string, double> h in holds)
                 {
                     Cb1Rule rule = GetRule(h.Key);

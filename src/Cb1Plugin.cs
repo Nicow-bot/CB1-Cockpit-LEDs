@@ -29,6 +29,10 @@ namespace PxnCb1
         public Cb1Engine Engine;
         DateTime lastGame = DateTime.MinValue;
 
+        // Running plugin instance, for the SimHub device extension (which outlives plugin reloads).
+        static volatile Cb1LedsPlugin current;
+        public static Cb1LedsPlugin Current { get { return current; } }
+
         public ImageSource PictureIcon { get { return MakeIcon(); } }
         public const string Title = "CB1 Cockpit LEDs";
         public string LeftMenuTitle { get { return Title; } }
@@ -48,15 +52,26 @@ namespace PxnCb1
             if (Array.IndexOf(Cb1Engine.Effects, Settings.Effect) < 0) Settings.Effect = "Fixe";
             if (Settings.Colors == null) Settings.Colors = new Dictionary<string, string>();
             if (string.IsNullOrEmpty(Settings.Lang)) Settings.Lang = "auto";
+            if (Array.IndexOf(Cb1Engine.Sources, Settings.LedSource) < 0) Settings.LedSource = Cb1Engine.SrcPlugin;
+            Loc.Set(Settings.Lang);   // the device tab in SimHub › Devices can be shown before this plugin's page
             ImportLegacy();
+            DeployDeviceDefinition();
             Engine = new Cb1Engine(Settings);
             Engine.Start();
+            current = this;
         }
 
         public void End(PluginManager pluginManager)
         {
+            if (current == this) current = null;
             if (Engine != null) Engine.Stop();
             Save();
+        }
+
+        // A failure here (read-only SimHub folder...) only loses the SimHub device, never the plugin.
+        void DeployDeviceDefinition()
+        {
+            try { Cb1DeviceDefinition.Deploy(); } catch { }
         }
 
         public void Save()
