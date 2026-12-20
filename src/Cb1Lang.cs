@@ -1,4 +1,4 @@
-// Textes de la page en français, anglais et espagnol. Pour ajouter une langue : une colonne de plus dans chaque ligne.
+﻿// Textes de la page en français, anglais et espagnol. Pour ajouter une langue : une colonne de plus dans chaque ligne.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -172,7 +172,7 @@ namespace PxnCb1
             { "ov.opacity", new[] { "Opacité du fond", "Background opacity", "Opacidad del fondo" } },
             { "ov.lock", new[] { "Verrouiller (les clics passent à travers)", "Lock (clicks go through)", "Bloquear (los clics lo atraviesan)" } },
             { "ov.reset", new[] { "Replacer en haut à gauche", "Move back to top left", "Volver arriba a la izquierda" } },
-            { "ov.lockNote", new[] { "Non verrouillé : l'overlay reste visible pour le placer. Fais-le glisser avec la souris, molette pour la taille, puis verrouille-le.", "Unlocked: the overlay stays visible so you can place it. Drag it with the mouse, wheel for the size, then lock it.", "Sin bloquear: el overlay queda visible para colocarlo. Arrástralo con el ratón, rueda para el tamaño, y luego bloquéalo." } },
+            { "ov.lockNote", new[] { "Non verrouillé : l'overlay s'affiche seulement tant que cette page est ouverte, pour le placer. Fais-le glisser avec la souris, molette pour la taille, puis verrouille-le : il suivra alors les réglages ci-dessus.", "Unlocked: the overlay only shows while this page is open, so you can place it. Drag it with the mouse, wheel for the size, then lock it: it then follows the settings above.", "Sin bloquear: el overlay solo se muestra mientras esta página está abierta, para colocarlo. Arrástralo con el ratón, rueda para el tamaño, y luego bloquéalo: entonces sigue los ajustes de arriba." } },
             { "ov.hint", new[] { "Glisse pour déplacer • molette pour la taille • verrouille-le dans la page du plugin", "Drag to move • wheel to resize • lock it on the plugin page", "Arrastra para mover • rueda para el tamaño • bloquéalo en la página del plugin" } },
 
             { "le.title", new[] { "Étiquettes de l'overlay", "Overlay labels", "Etiquetas del overlay" } },

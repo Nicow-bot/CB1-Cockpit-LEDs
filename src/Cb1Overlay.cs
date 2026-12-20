@@ -30,6 +30,10 @@ namespace PxnCb1
         public static int Revision { get { return Thread.VolatileRead(ref revision); } }
         public static void Touch() { Interlocked.Increment(ref revision); }
 
+        // True while the plugin page is shown in SimHub: the only time an unlocked overlay is visible (to place it).
+        static volatile bool pageOpen;
+        public static bool PageOpen { get { return pageOpen; } set { pageOpen = value; } }
+
         public static void Start()
         {
             lock (gate)
@@ -256,7 +260,7 @@ namespace PxnCb1
             if (toggleKey != key) { toggleKey = key; toggleCount = count; toggled = false; }
             if (count != toggleCount) { toggleCount = count; toggled = !toggled; }
 
-            if (!s.OverlayLocked) return true;   // placement: always visible until locked
+            if (!s.OverlayLocked) return Cb1Overlay.PageOpen;   // placement: visible while the plugin page is open
             if (s.OverlayGameOnly)
             {
                 GameSnap g = e.CurrentGame();

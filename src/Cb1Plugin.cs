@@ -10,8 +10,8 @@ using System.Windows.Media;
 using GameReaderCommon;
 using SimHub.Plugins;
 
-[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.2.1.0")]
 [assembly: System.Reflection.AssemblyTitle("CB1 Cockpit LEDs")]
 [assembly: System.Reflection.AssemblyProduct("CB1 Cockpit LEDs")]
 

@@ -44,8 +44,10 @@ namespace PxnCb1
             Content = BuildPage();
             timer.Interval = TimeSpan.FromMilliseconds(80);
             timer.Tick += delegate { Refresh(); };
-            Loaded += delegate { timer.Start(); };
-            Unloaded += delegate { timer.Stop(); FlushSave(); };
+            Loaded += delegate { timer.Start(); Cb1Overlay.PageOpen = IsVisible; };
+            Unloaded += delegate { timer.Stop(); FlushSave(); Cb1Overlay.PageOpen = false; };
+            // Another SimHub page shown: an unlocked overlay hides
+            IsVisibleChanged += delegate { Cb1Overlay.PageOpen = IsVisible && IsLoaded; };
         }
 
         void Changed() { dirty = true; dirtySince = DateTime.Now; }

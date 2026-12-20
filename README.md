@@ -58,7 +58,7 @@ Needs SimHub 9.11.8 or later.
 
 1. On the plugin page, in **On-screen overlay**, tick *Show the CB1 on screen*.
 2. Click **Edit labels…** and type what each control does in the game (empty = the name printed on the box). Press a control on the CB1 to jump to its box. Block titles (ABS, TC, #1–#4) can be renamed too.
-3. Drag the overlay where you want it (mouse wheel = size), then tick **Lock**: clicks then go through it and it never takes the focus from the game.
+3. Drag the overlay where you want it (mouse wheel = size), then tick **Lock**: clicks then go through it and it never takes the focus from the game. While unlocked, it only shows when the plugin page is open.
 4. Choose when it shows: always, a few seconds after each press, while you hold a control, or a control shows / hides it.
 
 **Labels per game:** *All games* is the default. While a game runs, open *Edit labels…* and pick *"&lt;game&gt; (new)"*: that set is then used automatically whenever SimHub detects this game.
@@ -125,7 +125,7 @@ Nécessite SimHub 9.11.8 ou plus récent.
 ### Overlay à l'écran
 1. Dans la page du plugin, section **Overlay à l'écran**, coche *Afficher le CB1 à l'écran*.
 2. Clique sur **Modifier les étiquettes…** et écris ce que fait chaque commande dans le jeu (vide = le nom imprimé sur le boîtier). Appuie sur une commande du CB1 pour aller directement à sa case. Les titres des blocs (ABS, TC, n°1 à n°4) se renomment aussi.
-3. Fais glisser l'overlay où tu veux (molette = taille), puis coche **Verrouiller** : les clics passent alors à travers et il ne prend jamais le focus du jeu.
+3. Fais glisser l'overlay où tu veux (molette = taille), puis coche **Verrouiller** : les clics passent alors à travers et il ne prend jamais le focus du jeu. Tant qu'il n'est pas verrouillé, il ne s'affiche que quand la page du plugin est ouverte.
 4. Choisis quand il s'affiche : toujours, quelques secondes après chaque appui, tant que tu maintiens une commande, ou une commande qui l'affiche / le cache.
 
 **Étiquettes par jeu :** *Tous les jeux* sert par défaut. Pendant qu'un jeu tourne, ouvre *Modifier les étiquettes…* et choisis *« &lt;jeu&gt; (nouveau) »* : ces étiquettes sont ensuite utilisées automatiquement dès que SimHub détecte ce jeu.
@@ -192,7 +192,7 @@ Requiere SimHub 9.11.8 o posterior.
 ### Overlay en pantalla
 1. En la página del plugin, sección **Overlay en pantalla**, marca *Mostrar el CB1 en pantalla*.
 2. Haz clic en **Editar etiquetas…** y escribe qué hace cada control en el juego (vacío = el nombre impreso en la caja). Pulsa un control del CB1 para ir directamente a su casilla. Los títulos de los bloques (ABS, TC, n.º 1 a 4) también se pueden cambiar.
-3. Arrastra el overlay donde quieras (rueda del ratón = tamaño) y marca **Bloquear**: los clics lo atraviesan y nunca quita el foco al juego.
+3. Arrastra el overlay donde quieras (rueda del ratón = tamaño) y marca **Bloquear**: los clics lo atraviesan y nunca quita el foco al juego. Mientras no está bloqueado, solo se muestra con la página del plugin abierta.
 4. Elige cuándo se muestra: siempre, unos segundos tras cada pulsación, mientras mantienes un control, o un control lo muestra / oculta.
 
 **Etiquetas por juego:** *Todos los juegos* es el predeterminado. Con un juego en marcha, abre *Editar etiquetas…* y elige *«&lt;juego&gt; (nuevo)»*: esas etiquetas se usan automáticamente cuando SimHub detecta ese juego.
