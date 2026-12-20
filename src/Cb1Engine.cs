@@ -123,12 +123,21 @@ namespace PxnCb1
         public bool KillUp;
         public bool Imported;
         public string LedSource = Cb1Engine.SrcPlugin;   // where the colour comes from: see Cb1Engine.Sources
+
+        // On-screen overlay (see Cb1Overlay.cs). Labels: profile ("*" = all games, else SimHub's game name) -> control id -> text.
+        public bool OverlayOn, OverlayLocked, OverlayPlaced, OverlayOnlyLabelled;
+        public bool OverlayGameOnly = true;
+        public string OverlayMode = "Always", OverlayKey = "TALK";
+        public int OverlaySeconds = 4;
+        public double OverlayX, OverlayY, OverlayScale = 1.0, OverlayOpacity = 0.8;
+        public Dictionary<string, Dictionary<string, string>> Labels = new Dictionary<string, Dictionary<string, string>>();
     }
 
     // Instantané des données de jeu utiles, rempli par le plugin depuis DataUpdate.
     public class GameSnap
     {
-        public bool Running;
+        public bool Running;    // driving: game running, not paused, not in a menu
+        public bool Launched;   // game running at all (menus and pause included)
         public string Game = "";
         public double StartSet, StartGo, PitLim, Checkered, Yellow, Blue, Left, Right, Hazard, Abs, Tc, FuelAlert, FuelPct, Park;
         public long Ticks;
@@ -199,6 +208,64 @@ namespace PxnCb1
         public bool DemoRunning { get { lock (demoLock) return demoStart >= 0; } }
 
         public void SetGame(GameSnap g) { g.Ticks = DateTime.UtcNow.Ticks; game = g; }
+
+        // Last game SimHub reported, even when it is no longer running ("" if none yet).
+        public string GameName { get { GameSnap g = game; return g == null || g.Game == null ? "" : g.Game; } }
+
+        // ---------- overlay: presses and labels ----------
+        double lastPressAt = -100;
+        readonly Dictionary<string, int> pressCount = new Dictionary<string, int>();
+
+        // Time (Now) of the last control used, and how many times a control was pressed / engaged.
+        public double LastPressAt { get { lock (seenLock) return lastPressAt; } }
+        public int PressCount(string id) { lock (seenLock) { int v; return pressCount.TryGetValue(id, out v) ? v : 0; } }
+
+        void Pressed(string id, double t, bool rising)
+        {
+            lock (seenLock)
+            {
+                lastPressAt = t;
+                if (rising) { int v; pressCount.TryGetValue(id, out v); pressCount[id] = v + 1; }
+            }
+        }
+
+        public const string AllGames = "*";
+
+        // Label profile used for a game: its own if it has one, else "all games".
+        public string LabelProfile(string game)
+        {
+            lock (Lock)
+                return !string.IsNullOrEmpty(game) && Settings.Labels != null && Settings.Labels.ContainsKey(game) ? game : AllGames;
+        }
+
+        public string[] LabelProfiles()
+        {
+            lock (Lock) return Settings.Labels == null ? new string[0] : Settings.Labels.Keys.Where(k => k != AllGames).OrderBy(k => k).ToArray();
+        }
+
+        public Dictionary<string, string> GetLabels(string profile)
+        {
+            lock (Lock)
+            {
+                Dictionary<string, string> d;
+                if (Settings.Labels != null && Settings.Labels.TryGetValue(profile, out d) && d != null) return new Dictionary<string, string>(d);
+                return new Dictionary<string, string>();
+            }
+        }
+
+        public void SetLabels(string profile, Dictionary<string, string> labels)
+        {
+            lock (Lock)
+            {
+                if (Settings.Labels == null) Settings.Labels = new Dictionary<string, Dictionary<string, string>>();
+                Settings.Labels[profile] = new Dictionary<string, string>(labels);
+            }
+        }
+
+        public void RemoveLabels(string profile)
+        {
+            lock (Lock) if (Settings.Labels != null && profile != AllGames) Settings.Labels.Remove(profile);
+        }
 
         public GameSnap CurrentGame()
         {
@@ -474,7 +541,7 @@ namespace PxnCb1
                 {
                     if (isNow) lock (seenLock) lastSeen[c.Id] = t;
                     if (was == isNow) continue;
-                    if (isNow) { LastControl = c.Id; OnPress(c, t, true); }
+                    if (isNow) { LastControl = c.Id; Pressed(c.Id, t, true); OnPress(c, t, true); }
                     else lock (reactLock) holds.Remove(c.Id);
                 }
                 else if (c.Kind == CtlKind.Flip)
@@ -485,6 +552,7 @@ namespace PxnCb1
                     lock (seenLock) { bool v; flipState.TryGetValue(c.Id, out v); up = !v; flipState[c.Id] = up; lastSeen[c.Id] = t; }
                     if (c.Id == "KILL") Settings.KillUp = up;
                     LastControl = c.Id;
+                    Pressed(c.Id, t, true);
                     OnPress(c, t, up);
                     if (!up) lock (reactLock) holds.Remove(c.Id);
                 }
@@ -493,10 +561,10 @@ namespace PxnCb1
                     // Bouton à accrochage ou position d'interrupteur : l'enclencher compte comme un appui
                     if (was == isNow) continue;
                     lock (seenLock) lastSeen[c.Id] = t;
-                    if (isNow) { LastControl = c.Id; OnPress(c, t, true); }
+                    if (isNow) { LastControl = c.Id; Pressed(c.Id, t, true); OnPress(c, t, true); }
                     else
                     {
-                        if (c.Kind == CtlKind.Latch) { LastControl = c.Id; OnPress(c, t, false); }
+                        if (c.Kind == CtlKind.Latch) { LastControl = c.Id; Pressed(c.Id, t, false); OnPress(c, t, false); }
                         lock (reactLock) holds.Remove(c.Id);
                     }
                 }

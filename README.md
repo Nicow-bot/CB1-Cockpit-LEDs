@@ -22,6 +22,7 @@ Plugin SimHub pour l'éclairage du boîtier de boutons PXN CB1. · Plugin de Sim
 - **Game colours** (every game SimHub supports): start lights, pit limiter, flags, turn signals and hazards, ABS / traction control, low fuel, parking brake (ETS2/ATS). Each colour can be changed, and each option has its own ▶ demo.
 - The drawing shows live what you press: white = pressed, red outline = engaged / current switch position.
 - **SimHub device**: the CB1 also shows up as a "PXN CB1" device under SimHub › Devices, so SimHub's own LED effects can drive it, alone or combined with this plugin.
+- **On-screen overlay**: the CB1 drawn over your game with your own label next to each control, so you no longer have to remember what you mapped. One set of labels per game, picked automatically.
 - English, French and Spanish.
 
 Note: the CB1 lights all its buttons with **one** colour at a time: per-button colours are not possible on this hardware.
@@ -52,6 +53,17 @@ Priority: button reactions > game colours > base effect. Demos started from the 
 
 Needs SimHub 9.11.8 or later.
 
+### On-screen overlay
+![The CB1 overlay with custom labels](docs/overlay.png)
+
+1. On the plugin page, in **On-screen overlay**, tick *Show the CB1 on screen*.
+2. Click **Edit labels…** and type what each control does in the game (empty = the name printed on the box). Press a control on the CB1 to jump to its box. Block titles (ABS, TC, #1–#4) can be renamed too.
+3. Drag the overlay where you want it (mouse wheel = size), then tick **Lock**: clicks then go through it and it never takes the focus from the game.
+4. Choose when it shows: always, a few seconds after each press, while you hold a control, or a control shows / hides it.
+
+**Labels per game:** *All games* is the default. While a game runs, open *Edit labels…* and pick *"&lt;game&gt; (new)"*: that set is then used automatically whenever SimHub detects this game.
+The game must be in **borderless / windowed fullscreen**: nothing can show over exclusive fullscreen. Not shown in VR headsets.
+
 ### Install
 1. Download `CB1-Cockpit-LEDs-vX.Y.Z.zip` from the Releases page and **extract the whole zip**.
 2. Double-click **`Install.cmd`** and accept the Windows administrator prompt. The installer finds SimHub by itself and asks you to close it if it is running.
@@ -79,6 +91,7 @@ Windows 10/11, SimHub 9.x (tested with 9.13.11), PXN CB1 connected by USB. No ot
 - **Couleurs selon le jeu** (tous les jeux reconnus par SimHub) : feux de départ, limiteur des stands, drapeaux, clignotants et warnings, ABS / antipatinage, alerte carburant, frein de parc (ETS2/ATS). Chaque couleur se change, et chaque option a sa démo ▶.
 - Le dessin montre en direct ce que tu actionnes : blanc = appuyé, contour rouge = enclenché / position actuelle.
 - **Appareil SimHub** : le CB1 apparaît aussi comme appareil « PXN CB1 » dans SimHub › Devices, pour que les effets LED de SimHub puissent le piloter, seuls ou combinés avec ce plugin.
+- **Overlay à l'écran** : le CB1 affiché par-dessus le jeu, avec ta propre étiquette à côté de chaque commande, pour ne plus avoir à retenir ce que tu as configuré. Un jeu d'étiquettes par jeu, choisi automatiquement.
 - Français, anglais et espagnol.
 
 À savoir : le CB1 éclaire tous ses boutons d'**une seule** couleur à la fois ; une couleur par bouton est impossible avec ce matériel.
@@ -109,6 +122,15 @@ Priorité : réactions aux boutons > couleurs du jeu > effet de base. Les démos
 
 Nécessite SimHub 9.11.8 ou plus récent.
 
+### Overlay à l'écran
+1. Dans la page du plugin, section **Overlay à l'écran**, coche *Afficher le CB1 à l'écran*.
+2. Clique sur **Modifier les étiquettes…** et écris ce que fait chaque commande dans le jeu (vide = le nom imprimé sur le boîtier). Appuie sur une commande du CB1 pour aller directement à sa case. Les titres des blocs (ABS, TC, n°1 à n°4) se renomment aussi.
+3. Fais glisser l'overlay où tu veux (molette = taille), puis coche **Verrouiller** : les clics passent alors à travers et il ne prend jamais le focus du jeu.
+4. Choisis quand il s'affiche : toujours, quelques secondes après chaque appui, tant que tu maintiens une commande, ou une commande qui l'affiche / le cache.
+
+**Étiquettes par jeu :** *Tous les jeux* sert par défaut. Pendant qu'un jeu tourne, ouvre *Modifier les étiquettes…* et choisis *« &lt;jeu&gt; (nouveau) »* : ces étiquettes sont ensuite utilisées automatiquement dès que SimHub détecte ce jeu.
+Le jeu doit être en **plein écran fenêtré** (borderless) : rien ne peut s'afficher par-dessus un plein écran exclusif. Ne s'affiche pas dans un casque VR.
+
 ### Installation
 1. Télécharge `CB1-Cockpit-LEDs-vX.Y.Z.zip` dans la page *Releases* et **décompresse tout le zip**.
 2. Double-clique sur **`Install.cmd`** et accepte la demande d'administrateur de Windows. L'installateur trouve SimHub tout seul et te demande de le fermer s'il est ouvert.
@@ -136,6 +158,7 @@ Windows 10/11, SimHub 9.x (testé avec 9.13.11), PXN CB1 branché en USB. Aucun 
 - **Colores según el juego** (todos los juegos compatibles con SimHub): semáforo de salida, limitador de boxes, banderas, intermitentes y warnings, ABS / control de tracción, combustible bajo, freno de mano (ETS2/ATS). Cada color se puede cambiar y cada opción tiene su demo ▶.
 - El dibujo muestra en directo lo que pulsas: blanco = pulsado, contorno rojo = activado / posición actual.
 - **Dispositivo SimHub**: el CB1 también aparece como dispositivo «PXN CB1» en SimHub › Devices, para que los efectos LED de SimHub puedan controlarlo, solos o combinados con este plugin.
+- **Overlay en pantalla**: el CB1 dibujado sobre el juego, con tu propia etiqueta junto a cada control, para no tener que recordar lo que has asignado. Un juego de etiquetas por juego, elegido automáticamente.
 - Español, inglés y francés.
 
 Nota: el CB1 ilumina todos sus botones con **un solo** color a la vez; no es posible un color por botón con este hardware.
@@ -165,6 +188,15 @@ Prioridad: reacciones a los botones > colores del juego > efecto base. Las demos
    - **Combinado**: cuando un efecto de SimHub enciende el LED, sustituye al efecto base; los colores del juego y las reacciones a los botones siguen por encima.
 
 Requiere SimHub 9.11.8 o posterior.
+
+### Overlay en pantalla
+1. En la página del plugin, sección **Overlay en pantalla**, marca *Mostrar el CB1 en pantalla*.
+2. Haz clic en **Editar etiquetas…** y escribe qué hace cada control en el juego (vacío = el nombre impreso en la caja). Pulsa un control del CB1 para ir directamente a su casilla. Los títulos de los bloques (ABS, TC, n.º 1 a 4) también se pueden cambiar.
+3. Arrastra el overlay donde quieras (rueda del ratón = tamaño) y marca **Bloquear**: los clics lo atraviesan y nunca quita el foco al juego.
+4. Elige cuándo se muestra: siempre, unos segundos tras cada pulsación, mientras mantienes un control, o un control lo muestra / oculta.
+
+**Etiquetas por juego:** *Todos los juegos* es el predeterminado. Con un juego en marcha, abre *Editar etiquetas…* y elige *«&lt;juego&gt; (nuevo)»*: esas etiquetas se usan automáticamente cuando SimHub detecta ese juego.
+El juego debe estar en **pantalla completa en ventana** (borderless): nada puede mostrarse sobre una pantalla completa exclusiva. No se muestra en cascos VR.
 
 ### Instalación
 1. Descarga `CB1-Cockpit-LEDs-vX.Y.Z.zip` en la página *Releases* y **descomprime todo el zip**.

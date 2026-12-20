@@ -10,8 +10,8 @@ using System.Windows.Media;
 using GameReaderCommon;
 using SimHub.Plugins;
 
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
 [assembly: System.Reflection.AssemblyTitle("CB1 Cockpit LEDs")]
 [assembly: System.Reflection.AssemblyProduct("CB1 Cockpit LEDs")]
 
@@ -53,17 +53,26 @@ namespace PxnCb1
             if (Settings.Colors == null) Settings.Colors = new Dictionary<string, string>();
             if (string.IsNullOrEmpty(Settings.Lang)) Settings.Lang = "auto";
             if (Array.IndexOf(Cb1Engine.Sources, Settings.LedSource) < 0) Settings.LedSource = Cb1Engine.SrcPlugin;
+            if (Settings.Labels == null) Settings.Labels = new Dictionary<string, Dictionary<string, string>>();
+            foreach (string k in new List<string>(Settings.Labels.Keys)) if (Settings.Labels[k] == null) Settings.Labels.Remove(k);
+            if (Array.IndexOf(Cb1Overlay.Modes, Settings.OverlayMode) < 0) Settings.OverlayMode = Cb1Overlay.Modes[0];
+            if (Cb1Layout.Find(Settings.OverlayKey ?? "") == null) Settings.OverlayKey = "TALK";
+            Settings.OverlayScale = Math.Max(0.5, Math.Min(2.0, Settings.OverlayScale > 0 ? Settings.OverlayScale : 1.0));
+            Settings.OverlayOpacity = Math.Max(0.0, Math.Min(1.0, Settings.OverlayOpacity));
+            Settings.OverlaySeconds = Math.Max(1, Math.Min(30, Settings.OverlaySeconds));
             Loc.Set(Settings.Lang);   // the device tab in SimHub › Devices can be shown before this plugin's page
             ImportLegacy();
             DeployDeviceDefinition();
             Engine = new Cb1Engine(Settings);
             Engine.Start();
             current = this;
+            try { Cb1Overlay.Start(); } catch { }   // the overlay must never stop the plugin from loading
         }
 
         public void End(PluginManager pluginManager)
         {
             if (current == this) current = null;
+            try { Cb1Overlay.Stop(); } catch { }
             if (Engine != null) Engine.Stop();
             Save();
         }
@@ -97,6 +106,7 @@ namespace PxnCb1
             {
                 GameSnap g = new GameSnap();
                 g.Running = data.GameRunning && !data.GamePaused && !data.GameInMenu;
+                g.Launched = data.GameRunning;
                 g.Game = data.GameName ?? "";
                 StatusDataBase d = data.NewData;
                 if (g.Running && d != null)

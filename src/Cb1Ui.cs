@@ -28,6 +28,7 @@ namespace PxnCb1
         Border preview, baseSwatch;
         Slider speed;
         Cb1SourcePanel source;
+        Cb1OverlayPanel overlay;
         StackPanel gamePanel;
         CheckBox reactive;
         bool dirty;
@@ -83,6 +84,7 @@ namespace PxnCb1
                 if (it == null || (string)it.Tag == S.Lang) return;
                 S.Lang = (string)it.Tag; Changed();
                 Loc.Set(S.Lang);
+                Cb1Overlay.Touch();   // the overlay redraws its texts in the new language
                 Dispatcher.BeginInvoke(new Action(() => { Content = BuildPage(); Refresh(); }));
             };
             langRow.Children.Add(lang);
@@ -179,6 +181,9 @@ namespace PxnCb1
             gameStatus = new TextBlock { Opacity = 0.8, TextWrapping = TextWrapping.Wrap };
             right.Children.Add(gameStatus);
             right.Children.Add(Note(Loc.T("layers"), 0.6, 480));
+            right.Children.Add(Header(Loc.T("ov.header")));
+            overlay = new Cb1OverlayPanel(() => plugin, Changed);
+            right.Children.Add(overlay);
             right.Children.Add(new TextBlock { Text = Loc.T("disclaimer"), Opacity = 0.5, Margin = new Thickness(0, 14, 0, 0), FontSize = 11 });
             Grid.SetColumn(right, 1);
             grid.Children.Add(right);
@@ -367,6 +372,7 @@ namespace PxnCb1
             status.Foreground = on ? BrushOf("#3CC46B") : BrushOf("#E8584F");
 
             source.Refresh();
+            overlay.Refresh();
             bool deviceOnly = S.LedSource == Cb1Engine.SrcDevice;
             gamePanel.IsEnabled = !deviceOnly;
             reactive.IsEnabled = !deviceOnly;
