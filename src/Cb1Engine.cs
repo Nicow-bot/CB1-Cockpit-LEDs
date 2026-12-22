@@ -42,7 +42,7 @@ namespace PxnCb1
             c.Hat = value; return c;
         }
 
-        // Correspondance relevée avec l'assistant de calibrage (voir BOUTONS.md).
+        // Correspondance relevée avec l'assistant de calibrage.
         static List<Cb1Control> Build()
         {
             const string red = "#E8343B", orange = "#F5A623", blue = "#3D7BF0", grey = "#C8CDD3", knob = "#111315", arrow = "#5AA0FF";
@@ -79,6 +79,9 @@ namespace PxnCb1
             }
             return l;
         }
+
+        // Interrupteur n°1 : il revient tout seul au centre, donc il ne reste jamais « en position ».
+        public static bool IsSpring(Cb1Control c) { return c.Kind == CtlKind.Position && c.Id.StartsWith("T1_"); }
 
         public static Cb1Control Find(string id) { return Controls.FirstOrDefault(c => c.Id == id); }
 
@@ -140,7 +143,7 @@ namespace PxnCb1
         public bool Launched;   // game running at all (menus and pause included)
         public string Game = "";
         public double StartSet, StartGo, PitLim, Checkered, Yellow, Blue, Left, Right, Hazard, Abs, Tc, FuelAlert, FuelPct, Park;
-        public long Ticks;
+        public long Stamp;      // Stopwatch.GetTimestamp(): not affected by system clock corrections
     }
 
     public class Cb1Engine
@@ -207,7 +210,7 @@ namespace PxnCb1
         public double Now { get { return clock.Elapsed.TotalSeconds; } }
         public bool DemoRunning { get { lock (demoLock) return demoStart >= 0; } }
 
-        public void SetGame(GameSnap g) { g.Ticks = DateTime.UtcNow.Ticks; game = g; }
+        public void SetGame(GameSnap g) { g.Stamp = Stopwatch.GetTimestamp(); game = g; }
 
         // Last game SimHub reported, even when it is no longer running ("" if none yet).
         public string GameName { get { GameSnap g = game; return g == null || g.Game == null ? "" : g.Game; } }
@@ -270,7 +273,7 @@ namespace PxnCb1
         public GameSnap CurrentGame()
         {
             GameSnap g = game;
-            if (g == null || (DateTime.UtcNow.Ticks - g.Ticks) / 1e7 > 1.5) return null;
+            if (g == null || (Stopwatch.GetTimestamp() - g.Stamp) / (double)Stopwatch.Frequency > 1.5) return null;
             return g;
         }
 
@@ -348,12 +351,6 @@ namespace PxnCb1
             bool up;
             lock (seenLock) { bool v; flipState.TryGetValue(id, out v); up = !v; flipState[id] = up; }
             if (id == "KILL") Settings.KillUp = up;
-            Cb1Rule rule = GetRule(id);
-            lock (reactLock)
-            {
-                if (up && rule != null && (rule.Action == "Maintien" || rule.Action == "Clignote tant qu'actif")) holds[id] = Now;
-                else holds.Remove(id);
-            }
         }
 
         // Commandes dont la réaction « Bascule » est allumée en ce moment.
@@ -425,18 +422,17 @@ namespace PxnCb1
             if (!dev.Connected)
             {
                 ShownColor = -1;
+                lock (demoLock) demoStart = -1;   // rien à montrer : la page ne doit pas rester sur « Démo en cours »
                 if (t - lastTry < 3) return;
                 lastTry = t;
                 if (!dev.Open()) return;
-                // Nouvel état de référence : tout relâché (le joystick au neutre vaut 0). Le premier rapport reçu
-                // fait donc apparaître les commandes déjà enclenchées (LIGHT, TALK, interrupteurs en position).
-                lock (reactLock) holds.Clear();
-                lastReport = new byte[] { 1, 0, 0, 0, 0, 0 };
+                lastReport = Baseline(lastReport);
             }
 
             // 1. Commandes : chaque rapport reçu, dans l'ordre (les crans de molette sont brefs)
             byte[] r;
             while (dev.Reports.TryDequeue(out r)) HandleReport(r, t);
+            SyncHolds(t);
 
             // 2. Effet de base
             Cb1Settings s = Settings;
@@ -502,8 +498,8 @@ namespace PxnCb1
             if (gc >= 0) { R = (gc >> 16) & 255; G = (gc >> 8) & 255; B = gc & 255; L = lum; forced = true; }
 
             // Une démo lancée depuis la page passe par-dessus les réactions (sinon une bascule allumée la cacherait)
-            // Device only: button reactions are paused, only the editor's "Test" still shows.
-            Overlay ov = demoOn ? null : CurrentOverlay(t, deviceOnly);
+            // Device only, or reactions turned off: only the editor's "Test" still shows.
+            Overlay ov = demoOn ? null : CurrentOverlay(t, deviceOnly || !s.Reactive);
             if (ov != null)
             {
                 int col = ParseHex(ov.Rule.Color);
@@ -529,6 +525,35 @@ namespace PxnCb1
             ShownColor = !dev.HasSent ? -1 : ((sent & 0xFF) == 0 ? 0 : (int)((uint)sent >> 8));
         }
 
+        // État de référence à la connexion : tout relâché (le joystick au neutre vaut 0), le premier rapport reçu fait donc
+        // apparaître les commandes déjà enclenchées. Après un débranchement, les boutons à accrochage et les interrupteurs
+        // gardent leur dernier état connu : sinon ils compteraient comme un nouvel appui (une bascule s'inverserait).
+        static byte[] Baseline(byte[] before)
+        {
+            byte[] b = { 1, 0, 0, 0, 0, 0 };
+            if (before != null)
+                foreach (Cb1Control c in Cb1Layout.Controls)
+                    if ((c.Kind == CtlKind.Latch || c.Kind == CtlKind.Position) && !Cb1Layout.IsSpring(c) && c.IsActive(before)) b[c.Byte] |= (byte)(1 << c.Bit);
+            return b;
+        }
+
+        static bool WhileActive(Cb1Rule rule) { return rule.Action == "Maintien" || rule.Action == "Clignote tant qu'actif"; }
+
+        // Réactions « tant que la commande est active » : déduites à chaque itération de l'état réel des commandes, pour rester
+        // justes quand la règle, une option ou la connexion change pendant que la commande est active.
+        void SyncHolds(double t)
+        {
+            List<string> want = new List<string>();
+            if (Settings.Reactive && Settings.LedSource != SrcDevice)
+                lock (Lock) foreach (Cb1Rule rule in Settings.Rules) if (WhileActive(rule)) want.Add(rule.Id);
+            want.RemoveAll(id => { Cb1Control c = Cb1Layout.Find(id); return c == null || c.Kind == CtlKind.Pulse || !IsOn(c); });
+            lock (reactLock)
+            {
+                foreach (string id in holds.Keys.ToArray()) if (!want.Contains(id)) holds.Remove(id);
+                foreach (string id in want) if (!holds.ContainsKey(id)) holds[id] = t;
+            }
+        }
+
         void HandleReport(byte[] r, double t)
         {
             byte[] p = lastReport;
@@ -541,8 +566,7 @@ namespace PxnCb1
                 {
                     if (isNow) lock (seenLock) lastSeen[c.Id] = t;
                     if (was == isNow) continue;
-                    if (isNow) { LastControl = c.Id; Pressed(c.Id, t, true); OnPress(c, t, true); }
-                    else lock (reactLock) holds.Remove(c.Id);
+                    if (isNow) { LastControl = c.Id; Pressed(c.Id, t, true); OnPress(c, t); }
                 }
                 else if (c.Kind == CtlKind.Flip)
                 {
@@ -553,25 +577,20 @@ namespace PxnCb1
                     if (c.Id == "KILL") Settings.KillUp = up;
                     LastControl = c.Id;
                     Pressed(c.Id, t, true);
-                    OnPress(c, t, up);
-                    if (!up) lock (reactLock) holds.Remove(c.Id);
+                    OnPress(c, t);
                 }
                 else
                 {
                     // Bouton à accrochage ou position d'interrupteur : l'enclencher compte comme un appui
                     if (was == isNow) continue;
                     lock (seenLock) lastSeen[c.Id] = t;
-                    if (isNow) { LastControl = c.Id; Pressed(c.Id, t, true); OnPress(c, t, true); }
-                    else
-                    {
-                        if (c.Kind == CtlKind.Latch) { LastControl = c.Id; Pressed(c.Id, t, false); OnPress(c, t, false); }
-                        lock (reactLock) holds.Remove(c.Id);
-                    }
+                    if (isNow) { LastControl = c.Id; Pressed(c.Id, t, true); OnPress(c, t); }
+                    else if (c.Kind == CtlKind.Latch) { LastControl = c.Id; Pressed(c.Id, t, false); OnPress(c, t); }
                 }
             }
         }
 
-        void OnPress(Cb1Control c, double t, bool activeNow)
+        void OnPress(Cb1Control c, double t)
         {
             if (!Settings.Reactive || Settings.LedSource == SrcDevice) return;
             Cb1Rule rule = GetRule(c.Id);
@@ -584,9 +603,8 @@ namespace PxnCb1
                     case "Pulsation": transients.Add(new Overlay { Rule = rule, Kind = "Pulsation", Start = t, End = t + 0.9 }); break;
                     case "Bascule": if (toggles.ContainsKey(c.Id)) toggles.Remove(c.Id); else toggles[c.Id] = t; break;
                     default:
-                        // Maintien / Clignote : tant que la commande est active (un cran de molette ne dure pas : flash)
+                        // Maintien / Clignote : voir SyncHolds (un cran de molette ne dure pas : flash)
                         if (c.Kind == CtlKind.Pulse) transients.Add(new Overlay { Rule = rule, Kind = "Flash", Start = t, End = t + 0.3 });
-                        else if (activeNow) holds[c.Id] = t;
                         break;
                 }
             }
@@ -638,8 +656,10 @@ namespace PxnCb1
             {
                 // Clignotant ou warning : la couleur et du noir en alternance (jamais l'effet de base entre deux).
                 // Certains jeux envoient le voyant qui clignote, d'autres un état fixe : le rythme vient d'ici.
-                if (g.Hazard >= 1 || g.Left >= 1 || g.Right >= 1) lastBlinkOn = t;
-                if (t - lastBlinkOn < 0.9) return Blink(t, 0.4) ? ParseHex(GetColor("Blink")) : 0;
+                // Démo : sans prolongation, sinon elle déborderait sur l'étape suivante (ABS) et sur le vrai jeu.
+                bool signal = g.Hazard >= 1 || g.Left >= 1 || g.Right >= 1;
+                if (signal && !demo) lastBlinkOn = t;
+                if (demo ? signal : t - lastBlinkOn < 0.9) return Blink(t, 0.4) ? ParseHex(GetColor("Blink")) : 0;
             }
             if (demo || s.GAbsTc)
             {
@@ -663,14 +683,15 @@ namespace PxnCb1
             {
                 if (e < 2) h.StartSet = 1;
                 else if (e < 3) h.StartGo = 1;
-                else if (e < 5) h.PitLim = 1;
-                else if (e < 7) h.Yellow = 1;
-                else if (e < 9) h.Blue = 1;
-                else if (e < 11) h.Left = (e * 2.5) % 2 < 1 ? 1 : 0;
-                else if (e < 12.5) h.Abs = 1;
-                else if (e < 14) h.Tc = 1;
-                else if (e < 15.5) h.FuelAlert = 1;
-                else if (e < 17) h.Checkered = 1;
+                else if (e < 4.5) h.PitLim = 1;
+                else if (e < 6) h.Yellow = 1;
+                else if (e < 7.5) h.Blue = 1;
+                else if (e < 9.5) h.Left = 1;
+                else if (e < 11) h.Abs = 1;
+                else if (e < 12.5) h.Tc = 1;
+                else if (e < 14) h.FuelAlert = 1;
+                else if (e < 15.5) h.Checkered = 1;
+                else if (e < 17) h.Park = 1;
                 else return null;
                 return h;
             }
@@ -679,7 +700,7 @@ namespace PxnCb1
                 case "GStart": if (e >= 3) return null; if (e < 1.8) h.StartSet = 1; else h.StartGo = 1; break;
                 case "GPit": if (e >= 3) return null; h.PitLim = 1; break;
                 case "GFlags": if (e >= 4.5) return null; if (e < 1.5) h.Yellow = 1; else if (e < 3) h.Blue = 1; else h.Checkered = 1; break;
-                case "GBlink": if (e >= 3) return null; h.Left = (e * 2.5) % 2 < 1 ? 1 : 0; break;
+                case "GBlink": if (e >= 3) return null; h.Left = 1; break;
                 case "GAbsTc": if (e >= 3) return null; if (e < 1.5) h.Abs = 1; else h.Tc = 1; break;
                 case "GFuel": if (e >= 3.6) return null; h.FuelAlert = 1; break;
                 case "GPark": if (e >= 3) return null; h.Park = 1; break;

@@ -95,7 +95,7 @@ namespace PxnCb1
         readonly ScaleTransform scale = new ScaleTransform(1, 1);
         Border root;
         IntPtr hwnd;
-        bool clickThrough, styled, placing;
+        bool clickThrough, styled;
         int builtRevision = -1;
         string builtProfile;
         bool builtLocked, builtOnly;
@@ -120,7 +120,6 @@ namespace PxnCb1
             SourceInitialized += delegate { hwnd = new WindowInteropHelper(this).Handle; ApplyStyle(clickThrough); };
             MouseLeftButtonDown += OnDown;
             MouseWheel += OnWheel;
-            LocationChanged += delegate { OnMoved(); };
             timer.Tick += delegate { try { Tick(); } catch { } };
             timer.Start();
         }
@@ -146,8 +145,12 @@ namespace PxnCb1
         {
             Cb1LedsPlugin p = Cb1LedsPlugin.Current;
             if (p == null || p.Settings == null || p.Settings.OverlayLocked) return;
-            try { DragMove(); } catch { }
-            OnMoved();
+            double x = Left, y = Top;
+            try { DragMove(); } catch { }   // returns when the button is released
+            if (Left == x && Top == y) return;
+            // Only a drag by the user is saved: Windows also moves the window when a monitor goes away
+            p.Settings.OverlayX = Left; p.Settings.OverlayY = Top; p.Settings.OverlayPlaced = true;
+            saveAt = DateTime.Now.AddSeconds(1);
         }
 
         void OnWheel(object sender, MouseWheelEventArgs e)
@@ -158,15 +161,8 @@ namespace PxnCb1
             saveAt = DateTime.Now.AddSeconds(1);
         }
 
-        void OnMoved()
-        {
-            Cb1LedsPlugin p = Cb1LedsPlugin.Current;
-            if (placing || !IsVisible || p == null || p.Settings == null) return;
-            p.Settings.OverlayX = Left; p.Settings.OverlayY = Top; p.Settings.OverlayPlaced = true;
-            saveAt = DateTime.Now.AddSeconds(1);
-        }
-
         // Saved position, kept on screen (a monitor may have been unplugged); top-left of the work area the first time.
+        // The saved position itself is not changed, so the overlay goes back to its monitor when that one returns.
         void Place(Cb1Settings s)
         {
             double vl = SystemParameters.VirtualScreenLeft, vt = SystemParameters.VirtualScreenTop;
@@ -175,11 +171,8 @@ namespace PxnCb1
             if (!s.OverlayPlaced || double.IsNaN(x) || double.IsNaN(y)) { x = SystemParameters.WorkArea.Left + 60; y = SystemParameters.WorkArea.Top + 60; }
             x = Math.Max(vl - 100, Math.Min(vl + vw - 80, x));
             y = Math.Max(vt, Math.Min(vt + vh - 60, y));
-            placing = true;
             Left = x; Top = y;
-            placing = false;
-            s.OverlayX = x; s.OverlayY = y;
-            if (!s.OverlayPlaced) { s.OverlayPlaced = true; saveAt = DateTime.Now.AddSeconds(1); }
+            if (!s.OverlayPlaced) { s.OverlayX = x; s.OverlayY = y; s.OverlayPlaced = true; saveAt = DateTime.Now.AddSeconds(1); }
         }
 
         // Settings are written by SimHub's UI thread, like every other save of this plugin.
@@ -277,7 +270,7 @@ namespace PxnCb1
                 case "Toggle":
                     {
                         Cb1Control c = Cb1Layout.Find(key);
-                        if (c != null && (c.Kind == CtlKind.Latch || c.Kind == CtlKind.Position)) return e.IsOn(c);
+                        if (c != null && (c.Kind == CtlKind.Latch || c.Kind == CtlKind.Position) && !Cb1Layout.IsSpring(c)) return e.IsOn(c);
                         return toggled;
                     }
                 default: return true;
@@ -465,6 +458,7 @@ namespace PxnCb1
         readonly ComboBox mode, key;
         readonly StackPanel keyRow, secsRow, body;
         readonly CheckBox lockBox;
+        readonly Slider size;
 
         Cb1Settings S { get { return plugin().Settings; } }
         Cb1Engine E { get { return plugin().Engine; } }
@@ -537,7 +531,9 @@ namespace PxnCb1
             onlyLabelled.Unchecked += delegate { S.OverlayOnlyLabelled = false; Changed(); };
             body.Children.Add(onlyLabelled);
 
-            body.Children.Add(SliderRow(Loc.T("ov.size"), 50, 200, S.OverlayScale * 100, v => { S.OverlayScale = v / 100.0; changed(); }));
+            StackPanel sizeRow = SliderRow(Loc.T("ov.size"), 50, 200, S.OverlayScale * 100, v => { S.OverlayScale = v / 100.0; changed(); });
+            size = (Slider)sizeRow.Children[1];
+            body.Children.Add(sizeRow);
             body.Children.Add(SliderRow(Loc.T("ov.opacity"), 0, 100, S.OverlayOpacity * 100, v => { S.OverlayOpacity = v / 100.0; changed(); }));
 
             StackPanel lockRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
@@ -584,6 +580,8 @@ namespace PxnCb1
             secsRow.Visibility = S.OverlayMode == "Press" ? Visibility.Visible : Visibility.Collapsed;
             lockNote.Visibility = S.OverlayLocked ? Visibility.Collapsed : Visibility.Visible;
             if (lockBox.IsChecked != S.OverlayLocked) lockBox.IsChecked = S.OverlayLocked;
+            // The mouse wheel on the overlay changes the size too
+            if (Math.Abs(size.Value - S.OverlayScale * 100) > 0.5) size.Value = Math.Round(S.OverlayScale * 100);
         }
     }
 
@@ -640,7 +638,8 @@ namespace PxnCb1
             top.Children.Add(del);
             sp.Children.Add(top);
             sp.Children.Add(new TextBlock { Text = Loc.T("le.help"), TextWrapping = TextWrapping.Wrap, MaxWidth = 760, Opacity = 0.75, Margin = new Thickness(0, 8, 0, 2) });
-            sp.Children.Add(new TextBlock { Text = string.IsNullOrEmpty(game) ? Loc.T("le.noGame") : Loc.F("le.gameHelp", game), TextWrapping = TextWrapping.Wrap, MaxWidth = 760, Opacity = 0.75, Margin = new Thickness(0, 0, 0, 8) });
+            TextBlock gameHelp = new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 760, Opacity = 0.75, Margin = new Thickness(0, 0, 0, 8) };
+            sp.Children.Add(gameHelp);
 
             Dictionary<string, TextBox> boxes = new Dictionary<string, TextBox>();
             Grid cols = new Grid();
@@ -685,7 +684,10 @@ namespace PxnCb1
                 Dictionary<string, string> d = new Dictionary<string, string>();
                 foreach (KeyValuePair<string, TextBox> kv in boxes)
                     if (!string.IsNullOrWhiteSpace(kv.Value.Text)) d[kv.Key] = kv.Value.Text.Trim();
-                work[current] = d;
+                // Game profile only looked at, nothing changed: no separate copy of "all games" for this game
+                bool isNew = !existed.Contains(current) || deleted.Contains(current);
+                if (current != Cb1Engine.AllGames && isNew && Same(d, work[Cb1Engine.AllGames])) work.Remove(current);
+                else work[current] = d;
             };
             Action<string> load = k =>
             {
@@ -700,6 +702,7 @@ namespace PxnCb1
             };
             Action fill = () =>
             {
+                gameHelp.Text = string.IsNullOrEmpty(game) ? Loc.T("le.noGame") : Loc.F(work.ContainsKey(game) ? "le.gameOwn" : "le.gameHelp", game);
                 profiles.Items.Clear();
                 profiles.Items.Add(new ComboBoxItem { Content = Loc.T("ov.default"), Tag = Cb1Engine.AllGames });
                 foreach (string k in work.Keys.Where(k => k != Cb1Engine.AllGames).OrderBy(k => k)) profiles.Items.Add(new ComboBoxItem { Content = k, Tag = k });
@@ -734,8 +737,6 @@ namespace PxnCb1
             save.Click += delegate
             {
                 store();
-                if (!string.IsNullOrEmpty(game) && !existed.Contains(game) && work.ContainsKey(game) && Same(work[game], work[Cb1Engine.AllGames]))
-                    work.Remove(game);   // only opened, nothing changed: no separate profile for this game
                 foreach (string k in deleted) e.RemoveLabels(k);
                 foreach (KeyValuePair<string, Dictionary<string, string>> kv in work) e.SetLabels(kv.Key, kv.Value);
                 changed();

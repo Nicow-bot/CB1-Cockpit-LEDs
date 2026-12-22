@@ -13,6 +13,7 @@
 //    The engine stays the only code that sends to the CB1.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -38,13 +39,13 @@ namespace PxnCb1
         const double StaleSeconds = 1.5;   // SimHub calls Display() on every data update; silence = not driving
 
         static int color = -1;             // 0xRRGGBB, brightness applied
-        static long stamp;                 // DateTime.UtcNow.Ticks of the last Display(), 0 = never / closed
+        static long stamp;                 // Stopwatch.GetTimestamp() of the last Display(), 0 = never / closed
         static int extensions;             // device extensions alive (the CB1 is added in SimHub)
 
         public static void Publish(int rgb)
         {
             Interlocked.Exchange(ref color, rgb);
-            Interlocked.Exchange(ref stamp, DateTime.UtcNow.Ticks);
+            Interlocked.Exchange(ref stamp, Stopwatch.GetTimestamp());
         }
 
         // SimHub stopped driving the device (disabled, removed, closing).
@@ -55,7 +56,7 @@ namespace PxnCb1
         {
             rgb = Interlocked.CompareExchange(ref color, 0, 0);
             long t = Interlocked.Read(ref stamp);
-            return t != 0 && rgb >= 0 && (DateTime.UtcNow.Ticks - t) / 1e7 < StaleSeconds;
+            return t != 0 && rgb >= 0 && (Stopwatch.GetTimestamp() - t) / (double)Stopwatch.Frequency < StaleSeconds;
         }
 
         public static bool DeviceAdded { get { return Interlocked.CompareExchange(ref extensions, 0, 0) > 0; } }
@@ -118,6 +119,9 @@ namespace PxnCb1
 
         // True when Deploy() wrote the file during this session: SimHub only sees it after a restart.
         public static bool WrittenThisSession { get; private set; }
+
+        // True when device.json could not be written (SimHub folder not writable): a restart would not help.
+        public static bool DeployFailed;
 
         public static string Dir
         {
@@ -238,6 +242,7 @@ namespace PxnCb1
 
         public override void Init(PluginManager pluginManager)
         {
+            gaveUp = false;   // device loaded again: try again
             if (!up) { up = true; Cb1SimHubFeed.ExtensionUp(); }
         }
 
@@ -269,6 +274,7 @@ namespace PxnCb1
                     DriverSetter.Invoke(lmd.ledModuleSettings, new object[] { d });
                     injectedInto = lmd.ledModuleSettings;
                     driver = d;
+                    Cb1SimHubFeed.AttachFailed = false;
                     return;
                 }
             }

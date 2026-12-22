@@ -438,7 +438,7 @@ namespace PxnCb1
             {
                 GameSnap g = E.CurrentGame();
                 if (g == null) gameStatus.Text = Loc.T("waitSimhub");
-                else if (g.Running) gameStatus.Text = Loc.T("gameDetected") + g.Game;
+                else if (g.Launched) gameStatus.Text = Loc.T("gameDetected") + g.Game;
                 else gameStatus.Text = string.IsNullOrEmpty(g.Game) ? Loc.T("noGame") : Loc.F("noGameLast", g.Game);
             }
 
@@ -463,7 +463,7 @@ namespace PxnCb1
             {
                 sp.Children.Add(new TextBlock { Text = Loc.T("ed.killNote"), TextWrapping = TextWrapping.Wrap, Opacity = 0.75, Margin = new Thickness(0, 0, 0, 6) });
                 Button fix = new Button { Content = Loc.T("ed.killFix"), HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(0, 0, 0, 8) };
-                fix.Click += delegate { E.FlipCorrect(id); };
+                fix.Click += delegate { E.FlipCorrect(id); Changed(); };
                 sp.Children.Add(fix);
             }
 
@@ -585,6 +585,7 @@ namespace PxnCb1
                     try { loadedState = Cb1DeviceDefinition.LoadedInSimHub(p.PluginManager); } catch { loadedState = -1; }
                 }
                 if (loadedState == 1) text = Loc.T("sh.add");
+                else if (Cb1DeviceDefinition.DeployFailed) text = Loc.T("sh.noWrite");
                 else if (loadedState == 0 || Cb1DeviceDefinition.WrittenThisSession) text = Loc.T("sh.restart");
                 else text = Loc.T("sh.unknown");
             }
@@ -598,9 +599,21 @@ namespace PxnCb1
     public class Cb1DeviceTab : UserControl
     {
         readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        Action refresh;
+        int builtLang;
 
         public Cb1DeviceTab()
         {
+            Build();
+            // SimHub keeps this tab: rebuilt when the language is changed on the plugin page
+            timer.Tick += delegate { if (builtLang != Loc.Current) Build(); else refresh(); };
+            Loaded += delegate { timer.Start(); };
+            Unloaded += delegate { timer.Stop(); };
+        }
+
+        void Build()
+        {
+            builtLang = Loc.Current;
             StackPanel sp = new StackPanel { Margin = new Thickness(14) };
             sp.Children.Add(new TextBlock { Text = Cb1LedsPlugin.Title, FontSize = 18, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) });
             TextBlock missing = new TextBlock { Text = Loc.T("devTabNoPlugin"), TextWrapping = TextWrapping.Wrap, MaxWidth = 480, HorizontalAlignment = HorizontalAlignment.Left, Foreground = Cb1SettingsControl.Brush("#E8584F"), Margin = new Thickness(0, 0, 0, 6) };
@@ -616,15 +629,12 @@ namespace PxnCb1
             sp.Children.Add(panel);
             Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = sp };
 
-            Action refresh = () =>
+            refresh = () =>
             {
                 missing.Visibility = Cb1LedsPlugin.Current == null ? Visibility.Visible : Visibility.Collapsed;
                 panel.Refresh();
             };
             refresh();
-            timer.Tick += delegate { refresh(); };
-            Loaded += delegate { timer.Start(); };
-            Unloaded += delegate { timer.Stop(); };
         }
     }
 }

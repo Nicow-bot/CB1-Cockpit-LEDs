@@ -25,6 +25,12 @@ if (-not $admin) {
     exit
 }
 
+# Pas de Join-Path / Test-Path simple ici : ils échouent sur un lecteur absent ou un chemin avec des crochets
+function Test-SimHub([string]$dir) {
+    if (-not $dir) { return $false }
+    try { return [IO.File]::Exists([IO.Path]::Combine($dir.Trim('"'), 'SimHubWPF.exe')) } catch { return $false }
+}
+
 # Dossier de SimHub : registre, puis SimHub ouvert, puis emplacement par défaut, puis on demande
 function Find-SimHub {
     $c = @()
@@ -34,11 +40,11 @@ function Find-SimHub {
     }
     Get-Process SimHubWPF -ErrorAction SilentlyContinue | ForEach-Object { try { $c += (Split-Path -Parent $_.Path) } catch { } }
     $c += "${env:ProgramFiles(x86)}\SimHub"
-    foreach ($d in $c) { if ($d -and (Test-Path (Join-Path $d 'SimHubWPF.exe'))) { return (Resolve-Path $d).Path } }
+    foreach ($d in $c) { if (Test-SimHub $d) { return $d.Trim('"') } }
     $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
     $dlg.Description = Get-Text "SimHub n'a pas été trouvé. Choisis son dossier (celui qui contient SimHubWPF.exe)." "SimHub was not found. Choose its folder (the one containing SimHubWPF.exe)." "No se encontró SimHub. Elige su carpeta (la que contiene SimHubWPF.exe)."
     while ($dlg.ShowDialog() -eq 'OK') {
-        if (Test-Path (Join-Path $dlg.SelectedPath 'SimHubWPF.exe')) { return $dlg.SelectedPath }
+        if (Test-SimHub $dlg.SelectedPath) { return $dlg.SelectedPath }
         Show-Box (Get-Text "Ce dossier ne contient pas SimHubWPF.exe." "This folder does not contain SimHubWPF.exe." "Esta carpeta no contiene SimHubWPF.exe.") 'Warning' | Out-Null
     }
     return $null
@@ -56,21 +62,22 @@ try {
 
     $target = Join-Path $sh 'CB1Leds.dll'
     if ($Uninstall) {
-        if (Test-Path $target) { Remove-Item $target -Force }
+        # -ErrorAction Stop : sans lui, un fichier verrouillé n'empêcherait pas d'annoncer « désinstallé »
+        if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force -ErrorAction Stop }
         # "PXN CB1" SimHub device definition written by the plugin
         $def = Join-Path $sh 'DevicesDefinitions\User\PXN CB1'
-        if (Test-Path (Join-Path $def 'device.json')) { Remove-Item $def -Recurse -Force }
+        if (Test-Path -LiteralPath (Join-Path $def 'device.json')) { Remove-Item -LiteralPath $def -Recurse -Force -ErrorAction Stop }
         Show-Box (Get-Text "CB1 Cockpit LEDs a été désinstallé.`nTes réglages restent dans PluginsData\Common (fichier Cb1LedsPlugin.GeneralSettings.json) si tu le réinstalles un jour." "CB1 Cockpit LEDs has been uninstalled.`nYour settings stay in PluginsData\Common (Cb1LedsPlugin.GeneralSettings.json) in case you reinstall it." "CB1 Cockpit LEDs se ha desinstalado.`nTus ajustes se quedan en PluginsData\Common (Cb1LedsPlugin.GeneralSettings.json) por si lo reinstalas.") | Out-Null
         exit 0
     }
 
-    $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'CB1Leds.dll'
-    if (-not (Test-Path $src)) { $src = Join-Path $PSScriptRoot 'CB1Leds.dll' }
-    if (-not (Test-Path $src)) { throw (Get-Text "CB1Leds.dll est introuvable : décompresse tout le zip avant de lancer l'installation." "CB1Leds.dll not found: extract the whole zip before running the installer." "No se encuentra CB1Leds.dll: descomprime todo el zip antes de instalar.") }
-    Unblock-File -Path $src -ErrorAction SilentlyContinue   # fichier téléchargé : Windows le marque comme venant d'Internet
-    Copy-Item $src $target -Force
-    Unblock-File -Path $target -ErrorAction SilentlyContinue
-    if ((Get-FileHash $src).Hash -ne (Get-FileHash $target).Hash) { throw (Get-Text "La copie n'est pas identique." "The copy is not identical." "La copia no es idéntica.") }
+    $src = Join-Path ([IO.Path]::GetDirectoryName($PSScriptRoot)) 'CB1Leds.dll'
+    if (-not (Test-Path -LiteralPath $src)) { $src = Join-Path $PSScriptRoot 'CB1Leds.dll' }
+    if (-not (Test-Path -LiteralPath $src)) { throw (Get-Text "CB1Leds.dll est introuvable : décompresse tout le zip avant de lancer l'installation." "CB1Leds.dll not found: extract the whole zip before running the installer." "No se encuentra CB1Leds.dll: descomprime todo el zip antes de instalar.") }
+    Unblock-File -LiteralPath $src -ErrorAction SilentlyContinue   # fichier téléchargé : Windows le marque comme venant d'Internet
+    Copy-Item -LiteralPath $src -Destination $target -Force -ErrorAction Stop
+    Unblock-File -LiteralPath $target -ErrorAction SilentlyContinue
+    if ((Get-FileHash -LiteralPath $src).Hash -ne (Get-FileHash -LiteralPath $target).Hash) { throw (Get-Text "La copie n'est pas identique." "The copy is not identical." "La copia no es idéntica.") }
 
     Show-Box (Get-Text "CB1 Cockpit LEDs est installé dans :`n$sh`n`nOuvre SimHub et accepte le nouveau plugin s'il te le demande. La page « CB1 Cockpit LEDs » se trouve dans le menu de gauche (ou dans « Plugins supplémentaires »)." "CB1 Cockpit LEDs is installed in:`n$sh`n`nStart SimHub and accept the new plugin if asked. The 'CB1 Cockpit LEDs' page is in the left menu (or under 'Additional plugins')." "CB1 Cockpit LEDs está instalado en:`n$sh`n`nAbre SimHub y acepta el nuevo plugin si te lo pide. La página «CB1 Cockpit LEDs» está en el menú de la izquierda (o en «Plugins adicionales»).") | Out-Null
 } catch {

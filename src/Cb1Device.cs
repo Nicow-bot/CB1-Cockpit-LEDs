@@ -55,7 +55,8 @@ namespace PxnCb1
             return null;
         }
 
-        FileStream wfs, rfs;
+        FileStream wfs;
+        volatile FileStream rfs;
         SafeFileHandle rh, wh;
         Thread reader;
         volatile bool reading;
@@ -79,21 +80,23 @@ namespace PxnCb1
             lock (wlk) { wh = hw; wfs = new FileStream(hw, FileAccess.Write, 64, false); lastKey = -1; }
             rfs = new FileStream(rh, FileAccess.Read, 64, false);
             reading = true;
-            reader = new Thread(ReadLoop);
+            FileStream fs = rfs;
+            reader = new Thread(() => ReadLoop(fs));
             reader.IsBackground = true;
             reader.Name = "CB1 lecture";
             reader.Start();
             return true;
         }
 
-        void ReadLoop()
+        // fs : le flux de cette connexion. Un ancien fil resté bloqué ne doit pas agir sur la connexion suivante.
+        void ReadLoop(FileStream fs)
         {
             byte[] buf = new byte[64];
             try
             {
-                while (reading)
+                while (reading && rfs == fs)
                 {
-                    int n = rfs.Read(buf, 0, 64);
+                    int n = fs.Read(buf, 0, 64);
                     if (n <= 0) break;
                     if (buf[0] != 0x01 || n < 6) continue;
                     byte[] r = new byte[6];
@@ -102,7 +105,7 @@ namespace PxnCb1
                 }
             }
             catch { }
-            reading = false;
+            if (rfs == fs) reading = false;
         }
 
         // force : renvoie même si c'est la couleur déjà envoyée

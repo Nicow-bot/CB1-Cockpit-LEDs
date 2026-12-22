@@ -9,7 +9,10 @@ namespace PxnCb1
     {
         public static readonly string[] Codes = { "fr", "en", "es" };
         public static readonly string[] Names = { "Français", "English", "Español" };
-        static int lang = 0;
+        static int lang;
+
+        static Loc() { Set("auto"); }   // the device tab can be shown while the plugin is disabled
+        public static int Current { get { return lang; } }
 
         public static void Set(string code)
         {
@@ -78,6 +81,7 @@ namespace PxnCb1
             { "sh.fail", new[] { "● Appareil SimHub : ajouté, mais ce plugin ne peut pas s'y brancher avec cette version de SimHub.", "● SimHub device: added, but this plugin cannot attach to it with this SimHub version.", "● Dispositivo SimHub: añadido, pero este plugin no puede conectarse a él con esta versión de SimHub." } },
             { "sh.add", new[] { "● Appareil SimHub : pas encore ajouté. Dans SimHub › Devices, ajoute « PXN CB1 », puis règle ses effets dans son onglet LEDs.", "● SimHub device: not added yet. In SimHub › Devices, add \"PXN CB1\", then set its effects in its LEDs tab.", "● Dispositivo SimHub: aún no añadido. En SimHub › Devices, añade «PXN CB1» y configura sus efectos en su pestaña LEDs." } },
             { "sh.restart", new[] { "● Appareil SimHub : redémarre SimHub une fois pour que « PXN CB1 » apparaisse dans Devices.", "● SimHub device: restart SimHub once so that \"PXN CB1\" appears under Devices.", "● Dispositivo SimHub: reinicia SimHub una vez para que «PXN CB1» aparezca en Devices." } },
+            { "sh.noWrite", new[] { "● Appareil SimHub : impossible d'écrire sa définition dans le dossier DevicesDefinitions\\User de SimHub (droits d'accès ?). Le reste du plugin fonctionne.", "● SimHub device: its definition could not be written to SimHub's DevicesDefinitions\\User folder (access rights?). The rest of the plugin works.", "● Dispositivo SimHub: no se pudo escribir su definición en la carpeta DevicesDefinitions\\User de SimHub (¿permisos?). El resto del plugin funciona." } },
             { "sh.unknown", new[] { "● Appareil SimHub : non disponible (SimHub 9.11.8 ou plus récent nécessaire).", "● SimHub device: not available (needs SimHub 9.11.8 or later).", "● Dispositivo SimHub: no disponible (requiere SimHub 9.11.8 o posterior)." } },
             { "devTabIntro", new[] { "Choisis ici si le CB1 affiche les effets réglés sur cet appareil (onglet LEDs), les couleurs du plugin CB1 Cockpit LEDs, ou les deux. Le reste se règle dans la page du plugin.", "Choose here whether the CB1 shows the effects set on this device (LEDs tab), the CB1 Cockpit LEDs plugin's colours, or both. Everything else is on the plugin's page.", "Elige aquí si el CB1 muestra los efectos configurados en este dispositivo (pestaña LEDs), los colores del plugin CB1 Cockpit LEDs o ambos. Todo lo demás está en la página del plugin." } },
             { "devTabNoPlugin", new[] { "Le plugin CB1 Cockpit LEDs n'est pas actif : active-le dans les réglages des plugins de SimHub.", "The CB1 Cockpit LEDs plugin is not running: enable it in SimHub's plugin settings.", "El plugin CB1 Cockpit LEDs no está activo: actívalo en los ajustes de plugins de SimHub." } },
@@ -178,8 +182,9 @@ namespace PxnCb1
             { "le.title", new[] { "Étiquettes de l'overlay", "Overlay labels", "Etiquetas del overlay" } },
             { "le.profile", new[] { "Profil : ", "Profile: ", "Perfil: " } },
             { "le.delete", new[] { "Supprimer ce profil", "Delete this profile", "Eliminar este perfil" } },
-            { "le.help", new[] { "Écris ce que fait chaque commande dans le jeu (laisse vide pour ne rien changer). Astuce : appuie sur une commande du CB1, sa case est sélectionnée.", "Type what each control does in the game (leave empty to keep the default). Tip: press a control on the CB1 to jump to its box.", "Escribe qué hace cada control en el juego (vacío para no cambiar nada). Truco: pulsa un control del CB1 y su casilla se selecciona." } },
+            { "le.help", new[] { "Écris ce que fait chaque commande dans le jeu (vide = le nom imprimé sur le boîtier). Astuce : appuie sur une commande du CB1, sa case est sélectionnée.", "Type what each control does in the game (empty = the name printed on the box). Tip: press a control on the CB1 to jump to its box.", "Escribe qué hace cada control en el juego (vacío = el nombre impreso en la caja). Truco: pulsa un control del CB1 y su casilla se selecciona." } },
             { "le.gameHelp", new[] { "« Tous les jeux » sert par défaut. Pour des étiquettes propres à {0}, choisis « {0} (nouveau) » dans la liste : il part d'une copie de « Tous les jeux » et sera utilisé automatiquement avec ce jeu.", "\"All games\" is the default. For labels only for {0}, pick \"{0} (new)\" in the list: it starts as a copy of \"All games\" and is used automatically with that game.", "«Todos los juegos» es el predeterminado. Para etiquetas propias de {0}, elige «{0} (nuevo)» en la lista: parte de una copia de «Todos los juegos» y se usa automáticamente con ese juego." } },
+            { "le.gameOwn", new[] { "{0} a ses propres étiquettes, utilisées automatiquement avec ce jeu. « Tous les jeux » sert pour les autres.", "{0} has its own labels, used automatically with that game. \"All games\" is used for the others.", "{0} tiene sus propias etiquetas, usadas automáticamente con ese juego. «Todos los juegos» sirve para los demás." } },
             { "le.noGame", new[] { "« Tous les jeux » sert par défaut. Pour un profil propre à un jeu, lance ce jeu une fois avec SimHub puis reviens ici.", "\"All games\" is the default. For a profile for one game, start that game once with SimHub, then come back here.", "«Todos los juegos» es el predeterminado. Para un perfil propio de un juego, inicia ese juego una vez con SimHub y vuelve aquí." } },
             { "le.new", new[] { "{0} (nouveau)", "{0} (new)", "{0} (nuevo)" } },
             { "le.top", new[] { "Molettes et haut", "Knobs and top", "Ruedas y parte superior" } },
@@ -198,7 +203,7 @@ namespace PxnCb1
             if (c.Id.Length >= 5 && c.Id[0] == 'T' && char.IsDigit(c.Id[1]) && c.Id[2] == '_')
             {
                 string n = c.Id.Substring(1, 1);
-                return string.Format(T(c.Id.EndsWith("UP") ? "T_UP" : "T_DOWN"), n) + (n == "1" ? T("spring") : "");
+                return string.Format(T(c.Id.EndsWith("UP") ? "T_UP" : "T_DOWN"), n) + (Cb1Layout.IsSpring(c) ? T("spring") : "");
             }
             if (c.Kind == CtlKind.Latch) return c.Id + T("latch");
             if (S.ContainsKey(c.Id)) return T(c.Id);

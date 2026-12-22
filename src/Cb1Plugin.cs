@@ -3,6 +3,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -27,7 +28,7 @@ namespace PxnCb1
         public PluginManager PluginManager { get; set; }
         public Cb1Settings Settings;
         public Cb1Engine Engine;
-        DateTime lastGame = DateTime.MinValue;
+        long lastGame;   // Stopwatch.GetTimestamp()
 
         // Running plugin instance, for the SimHub device extension (which outlives plugin reloads).
         static volatile Cb1LedsPlugin current;
@@ -40,16 +41,20 @@ namespace PxnCb1
         public void Init(PluginManager pluginManager)
         {
             if (Engine != null) { Engine.Stop(); Engine = null; }
-            try { Settings = this.ReadCommonSettings<Cb1Settings>("GeneralSettings", () => new Cb1Settings()); } catch { Settings = null; }
+            try { Settings = this.ReadCommonSettings<Cb1Settings>("GeneralSettings", () => new Cb1Settings()); } catch { Settings = null; BackupSettings(); }
             if (Settings == null) Settings = new Cb1Settings();   // fichier de réglages illisible : valeurs par défaut
             if (Settings.Rules == null) Settings.Rules = new List<Cb1Rule>();
             Settings.Rules.RemoveAll(r => r == null || string.IsNullOrEmpty(r.Id));
+            ImportLegacy();   // before the checks below, so that imported values are checked too
             foreach (Cb1Rule r in Settings.Rules)
             {
                 if (string.IsNullOrEmpty(r.Color)) r.Color = "FF0000";
                 if (Array.IndexOf(Cb1Engine.Actions, r.Action) < 0) r.Action = "Flash";
             }
             if (Array.IndexOf(Cb1Engine.Effects, Settings.Effect) < 0) Settings.Effect = "Fixe";
+            Settings.R = Clamp(Settings.R, 0, 255); Settings.G = Clamp(Settings.G, 0, 255); Settings.B = Clamp(Settings.B, 0, 255);
+            Settings.Bright = Clamp(Settings.Bright, 0, 8);
+            Settings.Speed = Clamp(Settings.Speed, 1, 10);
             if (Settings.Colors == null) Settings.Colors = new Dictionary<string, string>();
             if (string.IsNullOrEmpty(Settings.Lang)) Settings.Lang = "auto";
             if (Array.IndexOf(Cb1Engine.Sources, Settings.LedSource) < 0) Settings.LedSource = Cb1Engine.SrcPlugin;
@@ -61,7 +66,6 @@ namespace PxnCb1
             Settings.OverlayOpacity = Math.Max(0.0, Math.Min(1.0, Settings.OverlayOpacity));
             Settings.OverlaySeconds = Math.Max(1, Math.Min(30, Settings.OverlaySeconds));
             Loc.Set(Settings.Lang);   // the device tab in SimHub › Devices can be shown before this plugin's page
-            ImportLegacy();
             DeployDeviceDefinition();
             Engine = new Cb1Engine(Settings);
             Engine.Start();
@@ -77,10 +81,24 @@ namespace PxnCb1
             Save();
         }
 
+        static int Clamp(int v, int min, int max) { return Math.Max(min, Math.Min(max, v)); }
+
+        // Settings that cannot be read are replaced by the defaults, and the next save overwrites the file: keep a copy.
+        static void BackupSettings()
+        {
+            try
+            {
+                string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "PluginsData", "Common", "Cb1LedsPlugin.GeneralSettings.json");
+                if (File.Exists(path)) File.Copy(path, path + ".bak", true);
+            }
+            catch { }
+        }
+
         // A failure here (read-only SimHub folder...) only loses the SimHub device, never the plugin.
         void DeployDeviceDefinition()
         {
-            try { Cb1DeviceDefinition.Deploy(); } catch { }
+            try { Cb1DeviceDefinition.Deploy(); Cb1DeviceDefinition.DeployFailed = false; }
+            catch { Cb1DeviceDefinition.DeployFailed = true; }
         }
 
         public void Save()
@@ -99,8 +117,8 @@ namespace PxnCb1
         public void DataUpdate(PluginManager pluginManager, ref GameData data)
         {
             if (Engine == null) return;
-            DateTime now = DateTime.UtcNow;
-            if ((now - lastGame).TotalMilliseconds < 33) return;
+            long now = Stopwatch.GetTimestamp();
+            if ((now - lastGame) * 1000.0 / Stopwatch.Frequency < 33) return;
             lastGame = now;
             try
             {
