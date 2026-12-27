@@ -65,7 +65,7 @@ namespace PxnCb1
         {
             Thread th; Dispatcher d;
             lock (gate) { th = thread; d = dispatcher; thread = null; dispatcher = null; }
-            if (d != null) { try { d.InvokeShutdown(); } catch { } }
+            if (d != null) { try { d.BeginInvokeShutdown(DispatcherPriority.Send); } catch { } }   // not InvokeShutdown: it could wait forever
             if (th != null) { try { th.Join(1500); } catch { } }
         }
 
@@ -86,12 +86,14 @@ namespace PxnCb1
         const int GWL_EXSTYLE = -20, WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000;
         const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOACTIVATE = 0x10;
         static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
-        static readonly Brush RimKnob = Hex("#555B63", 255), RimDark = Hex("#15171A", 255), Clear = Brushes.Transparent;
+        static readonly Brush RimKnob = Hex("#555B63", 255), RimDark = Hex("#15171A", 255), Clear = Brushes.Transparent, LitGlow = Hex("#00C846", 150), LitText = Hex("#4DFF88", 255);
 
-        class CellRef { public Cb1Control C; public Shape Icon; public Brush Cap, CapGlow; public Border Box; }
+        class CellRef { public Cb1Control C; public Shape Icon; public Brush Cap, CapGlow; public Border Box; public TextBlock Label; public double LabelOpacity; public Func<GameSnap, int> State; }
+        class TitleRef { public TextBlock Text; public Func<GameSnap, int> State; }
 
         readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
         readonly List<CellRef> cells = new List<CellRef>();
+        readonly List<TitleRef> titles = new List<TitleRef>();
         readonly ScaleTransform scale = new ScaleTransform(1, 1);
         Border root;
         IntPtr hwnd;
@@ -229,6 +231,18 @@ namespace PxnCb1
                 SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
 
+            // Ignition on, engine off: ENGINE START pulses
+            bool hint = e.EngineHint;
+            double beat = (1 - Math.Cos(Math.PI * e.Now)) / 2;   // 0..1..0 in 2 s
+            // Green: the function named by the label is active in the game (blinking: available)
+            GameSnap car = s.OverlayCarState ? e.CarState() : null;
+            bool blink = e.Now % 0.6 < 0.3;
+            foreach (TitleRef r in titles)
+            {
+                bool on = Lit(r.State, car, blink);
+                r.Text.Foreground = on ? LitText : Brushes.White;
+                r.Text.Opacity = on ? 1 : 0.7;
+            }
             foreach (CellRef c in cells)
             {
                 bool white = false, red = false;
@@ -242,8 +256,19 @@ namespace PxnCb1
                 c.Icon.Fill = white ? Brushes.White : c.Cap;
                 c.Icon.Stroke = red ? Brushes.Red : (c.C.Shape == "knob" ? RimKnob : RimDark);
                 c.Icon.StrokeThickness = red ? 3 : 1.5;
-                c.Box.Background = white || red ? c.CapGlow : Clear;
+                bool pulse = hint && !white && c.C.Id == "ENGINE";
+                c.Icon.Opacity = pulse ? 0.25 + 0.75 * beat : 1;
+                bool lit = Lit(c.State, car, blink);
+                c.Label.Opacity = lit ? 1 : c.LabelOpacity;   // a printed name is dim: unreadable on green
+                c.Box.Background = white ? c.CapGlow : lit ? LitGlow : red || (pulse && beat > 0.5) ? c.CapGlow : Clear;
             }
+        }
+
+        static bool Lit(Func<GameSnap, int> state, GameSnap car, bool blink)
+        {
+            if (state == null || car == null) return false;
+            int v = state(car);
+            return v == Cb1CarState.Active || (v == Cb1CarState.Available && blink);
         }
 
         bool ShouldShow(Cb1Engine e, Cb1Settings s)
@@ -281,6 +306,7 @@ namespace PxnCb1
         UIElement Build(Cb1Engine e, Cb1Settings s, string profile)
         {
             cells.Clear();
+            titles.Clear();
             Dictionary<string, string> labels = e.GetLabels(profile);
             bool only = s.OverlayOnlyLabelled;
 
@@ -368,10 +394,16 @@ namespace PxnCb1
         }
 
         // A panel like the box's blue-edged blocks; hidden when none of its controls is shown.
-        static Border Group(string title, UIElement content)
+        Border Group(string title, UIElement content)
         {
             StackPanel sp = new StackPanel();
-            if (title != null) sp.Children.Add(new TextBlock { Text = title, Foreground = Brushes.White, Opacity = 0.7, FontWeight = FontWeights.Bold, FontSize = 11, Margin = new Thickness(4, 0, 4, 2) });
+            if (title != null)
+            {
+                TextBlock tb = new TextBlock { Text = title, Foreground = Brushes.White, Opacity = 0.7, FontWeight = FontWeights.Bold, FontSize = 11, Margin = new Thickness(4, 0, 4, 2) };
+                sp.Children.Add(tb);
+                Func<GameSnap, int> state = Cb1CarState.For(title);
+                if (state != null) titles.Add(new TitleRef { Text = tb, State = state });
+            }
             sp.Children.Add(content);
             Border b = new Border { Background = Hex("#26292E", 170), BorderBrush = Hex("#2D6CDF", 220), BorderThickness = new Thickness(1.5), CornerRadius = new CornerRadius(10), Padding = new Thickness(4), Margin = new Thickness(3), Child = sp, VerticalAlignment = VerticalAlignment.Top };
             if (!HasVisibleCell(content)) b.Visibility = Visibility.Collapsed;
@@ -420,7 +452,8 @@ namespace PxnCb1
             int cap = Cb1Engine.ParseHex(c.Cap);
             cells.Add(new CellRef
             {
-                C = c, Icon = icon, Box = box, Cap = icon.Fill,
+                Label = tb, LabelOpacity = tb.Opacity,
+                C = c, Icon = icon, Box = box, Cap = icon.Fill, State = Cb1CarState.For(shown),
                 CapGlow = Frozen(Color.FromArgb(110, (byte)((cap >> 16) & 255), (byte)((cap >> 8) & 255), (byte)(cap & 255)))
             });
             return box;
@@ -471,23 +504,20 @@ namespace PxnCb1
             this.changed = changed;
 
             CheckBox on = new CheckBox { Content = Loc.T("ov.on"), IsChecked = S.OverlayOn, Margin = new Thickness(0, 0, 0, 2) };
-            Children.Add(on);
-            Children.Add(Note(Loc.T("ov.note")));
+            Children.Add(Cb1Look.Card(Loc.T("ov.header"), null, on, Cb1Look.Note(Loc.T("ov.note"))));
             body = new StackPanel();
             Children.Add(body);
             on.Checked += delegate { S.OverlayOn = true; Changed(); body.IsEnabled = true; };
             on.Unchecked += delegate { S.OverlayOn = false; Changed(); body.IsEnabled = false; };
             body.IsEnabled = S.OverlayOn;
 
-            StackPanel labelsRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 2) };
-            Button edit = new Button { Content = Loc.T("ov.edit"), Padding = new Thickness(10, 4, 10, 4) };
+            StackPanel labelsRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+            Button edit = Cb1Look.Button(Loc.T("ov.edit"));
             edit.Click += delegate { Cb1LabelsEditor.Open(plugin(), Window.GetWindow(this), changed); };
             labelsRow.Children.Add(edit);
             profileText = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0), Opacity = 0.8, TextWrapping = TextWrapping.Wrap, MaxWidth = 300 };
             labelsRow.Children.Add(profileText);
-            body.Children.Add(labelsRow);
 
-            body.Children.Add(new TextBlock { Text = Loc.T("ov.show"), Margin = new Thickness(0, 8, 0, 2) });
             mode = new ComboBox { Width = 300, HorizontalAlignment = HorizontalAlignment.Left };
             foreach (string m in Cb1Overlay.Modes) mode.Items.Add(new ComboBoxItem { Content = Loc.T("ov.m." + m), Tag = m });
             mode.SelectedItem = mode.Items.Cast<ComboBoxItem>().FirstOrDefault(x => (string)x.Tag == S.OverlayMode) ?? mode.Items[0];
@@ -496,7 +526,6 @@ namespace PxnCb1
                 ComboBoxItem it = mode.SelectedItem as ComboBoxItem;
                 if (it != null) { S.OverlayMode = (string)it.Tag; Changed(); Refresh(); }
             };
-            body.Children.Add(mode);
 
             keyRow = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
             StackPanel kr = new StackPanel { Orientation = Orientation.Horizontal };
@@ -510,9 +539,8 @@ namespace PxnCb1
                 if (it != null) { S.OverlayKey = (string)it.Tag; Changed(); }
             };
             kr.Children.Add(key);
+            kr.Children.Add(Cb1Look.Help(Loc.T("ov.keyNote")));
             keyRow.Children.Add(kr);
-            keyRow.Children.Add(Note(Loc.T("ov.keyNote")));
-            body.Children.Add(keyRow);
 
             secsRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
             TextBlock secsText = new TextBlock { Width = 110, VerticalAlignment = VerticalAlignment.Center, Text = Loc.F("ov.secs", S.OverlaySeconds) };
@@ -520,46 +548,43 @@ namespace PxnCb1
             secs.ValueChanged += delegate { S.OverlaySeconds = (int)secs.Value; secsText.Text = Loc.F("ov.secs", S.OverlaySeconds); changed(); };
             secsRow.Children.Add(secsText);
             secsRow.Children.Add(secs);
-            body.Children.Add(secsRow);
 
             CheckBox gameOnly = new CheckBox { Content = Loc.T("ov.gameOnly"), IsChecked = S.OverlayGameOnly, Margin = new Thickness(0, 8, 0, 0) };
             gameOnly.Checked += delegate { S.OverlayGameOnly = true; Changed(); };
             gameOnly.Unchecked += delegate { S.OverlayGameOnly = false; Changed(); };
-            body.Children.Add(gameOnly);
+            body.Children.Add(Cb1Look.Card(Loc.T("ov.show"), null, mode, keyRow, secsRow, gameOnly));
+
             CheckBox onlyLabelled = new CheckBox { Content = Loc.T("ov.onlyLabelled"), IsChecked = S.OverlayOnlyLabelled, Margin = new Thickness(0, 4, 0, 0) };
             onlyLabelled.Checked += delegate { S.OverlayOnlyLabelled = true; Changed(); };
             onlyLabelled.Unchecked += delegate { S.OverlayOnlyLabelled = false; Changed(); };
-            body.Children.Add(onlyLabelled);
+            CheckBox carState = new CheckBox { Content = Loc.T("ov.car"), IsChecked = S.OverlayCarState, Margin = new Thickness(0, 4, 0, 0) };
+            carState.Checked += delegate { S.OverlayCarState = true; changed(); };
+            carState.Unchecked += delegate { S.OverlayCarState = false; changed(); };
+            body.Children.Add(Cb1Look.Card(Loc.T("ov.labels"), null, labelsRow, onlyLabelled, Cb1Look.WithHelp(carState, Loc.T("ov.carNote"))));
 
             StackPanel sizeRow = SliderRow(Loc.T("ov.size"), 50, 200, S.OverlayScale * 100, v => { S.OverlayScale = v / 100.0; changed(); });
             size = (Slider)sizeRow.Children[1];
-            body.Children.Add(sizeRow);
-            body.Children.Add(SliderRow(Loc.T("ov.opacity"), 0, 100, S.OverlayOpacity * 100, v => { S.OverlayOpacity = v / 100.0; changed(); }));
+            StackPanel opacityRow = SliderRow(Loc.T("ov.opacity"), 0, 100, S.OverlayOpacity * 100, v => { S.OverlayOpacity = v / 100.0; changed(); });
 
             StackPanel lockRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
             lockBox = new CheckBox { Content = Loc.T("ov.lock"), IsChecked = S.OverlayLocked, VerticalAlignment = VerticalAlignment.Center };
             lockBox.Checked += delegate { S.OverlayLocked = true; Changed(); Refresh(); };
             lockBox.Unchecked += delegate { S.OverlayLocked = false; Changed(); Refresh(); };
             lockRow.Children.Add(lockBox);
-            Button reset = new Button { Content = Loc.T("ov.reset"), Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(10, 0, 0, 0) };
+            Button reset = Cb1Look.Button(Loc.T("ov.reset"));
+            reset.Margin = new Thickness(14, 0, 0, 0);
             reset.Click += delegate { S.OverlayPlaced = false; changed(); };
             lockRow.Children.Add(reset);
-            body.Children.Add(lockRow);
-            lockNote = Note(Loc.T("ov.lockNote"));
-            body.Children.Add(lockNote);
+            lockNote = Cb1Look.Note(Loc.T("ov.lockNote"));
+            body.Children.Add(Cb1Look.Card(Loc.T("ov.look"), null, sizeRow, opacityRow, lockRow, lockNote));
             Refresh();
-        }
-
-        static TextBlock Note(string text)
-        {
-            return new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = 480, HorizontalAlignment = HorizontalAlignment.Left, Opacity = 0.7, Margin = new Thickness(0, 2, 0, 4), FontSize = 11.5 };
         }
 
         static StackPanel SliderRow(string label, double min, double max, double value, Action<double> set)
         {
             StackPanel row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
             TextBlock t = new TextBlock { Width = 150, VerticalAlignment = VerticalAlignment.Center };
-            Slider sl = new Slider { Minimum = min, Maximum = max, Width = 180, Value = Math.Max(min, Math.Min(max, value)), TickFrequency = 5, IsSnapToTickEnabled = true };
+            Slider sl = new Slider { Minimum = min, Maximum = max, Width = 260, Value = Math.Max(min, Math.Min(max, value)), TickFrequency = 5, IsSnapToTickEnabled = true };
             Action upd = () => { t.Text = label + "  " + (int)Math.Round(sl.Value) + " %"; };
             sl.ValueChanged += delegate { upd(); set(sl.Value); };
             upd();

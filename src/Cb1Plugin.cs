@@ -6,13 +6,16 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq.Expressions;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Media;
 using GameReaderCommon;
 using SimHub.Plugins;
+using Expression = System.Linq.Expressions.Expression;   // not System.Windows.Expression
 
-[assembly: System.Reflection.AssemblyVersion("1.2.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
 [assembly: System.Reflection.AssemblyTitle("CB1 Cockpit LEDs")]
 [assembly: System.Reflection.AssemblyProduct("CB1 Cockpit LEDs")]
 
@@ -29,6 +32,7 @@ namespace PxnCb1
         public Cb1Settings Settings;
         public Cb1Engine Engine;
         long lastGame;   // Stopwatch.GetTimestamp()
+        long engineOffSince;   // same clock, 0 = engine running or ignition off
 
         // Running plugin instance, for the SimHub device extension (which outlives plugin reloads).
         static volatile Cb1LedsPlugin current;
@@ -64,7 +68,7 @@ namespace PxnCb1
             if (Cb1Layout.Find(Settings.OverlayKey ?? "") == null) Settings.OverlayKey = "TALK";
             Settings.OverlayScale = Math.Max(0.5, Math.Min(2.0, Settings.OverlayScale > 0 ? Settings.OverlayScale : 1.0));
             Settings.OverlayOpacity = Math.Max(0.0, Math.Min(1.0, Settings.OverlayOpacity));
-            Settings.OverlaySeconds = Math.Max(1, Math.Min(30, Settings.OverlaySeconds));
+            Settings.OverlaySeconds = Math.Max(1, Math.Min(15, Settings.OverlaySeconds));
             Loc.Set(Settings.Lang);   // the device tab in SimHub › Devices can be shown before this plugin's page
             DeployDeviceDefinition();
             Engine = new Cb1Engine(Settings);
@@ -101,11 +105,13 @@ namespace PxnCb1
             catch { Cb1DeviceDefinition.DeployFailed = true; }
         }
 
-        public void Save()
+        // False when the file could not be written (locked, disk full...): never an exception, it would reach SimHub.
+        public bool Save()
         {
-            if (Settings == null) return;
+            if (Settings == null) return true;
             object lk = Engine != null ? Engine.Lock : new object();
-            lock (lk) this.SaveCommonSettings("GeneralSettings", Settings);
+            try { lock (lk) this.SaveCommonSettings("GeneralSettings", Settings); return true; }
+            catch { return false; }
         }
 
         public System.Windows.Controls.Control GetWPFSettingsControl(PluginManager pluginManager)
@@ -127,21 +133,45 @@ namespace PxnCb1
                 g.Launched = data.GameRunning;
                 g.Game = data.GameName ?? "";
                 StatusDataBase d = data.NewData;
+                if (!g.Running) engineOffSince = 0;
                 if (g.Running && d != null)
                 {
-                    g.StartSet = N(d.StartLightsSet); g.StartGo = N(d.StartLightsGo);
-                    g.PitLim = N(d.PitLimiterOn);
-                    g.Checkered = N(d.Flag_Checkered); g.Yellow = N(d.Flag_Yellow); g.Blue = N(d.Flag_Blue);
-                    g.Left = N(d.TurnIndicatorLeft); g.Right = N(d.TurnIndicatorRight); g.Hazard = N(d.HazardLightsActive);
-                    g.Abs = N(d.ABSActive); g.Tc = N(d.TCActive);
-                    g.FuelAlert = N(d.CarSettings_FuelAlertActive); g.FuelPct = N(d.FuelPercent);
-                    object park = null;
-                    try { park = pluginManager.GetPropertyValue(ParkingBrakeEts2); } catch { }
-                    g.Park = N(park);
+                    g.StartSet = F.StartLightsSet(d); g.StartGo = F.StartLightsGo(d);
+                    g.PitLim = F.PitLimiterOn(d);
+                    g.Checkered = F.Flag_Checkered(d); g.Yellow = F.Flag_Yellow(d); g.Blue = F.Flag_Blue(d);
+                    g.FlagRed = F.Flag_Red(d); g.FlagBlack = F.Flag_Black(d); g.FlagWhite = F.Flag_White(d); g.FlagGreen = F.Flag_Green(d);
+                    g.CarNear = F.SpotterCarLeft(d) >= 1 || F.SpotterCarRight(d) >= 1 ? 1 : 0;
+                    g.DrsReady = F.DRSAvailable(d); g.DrsOn = F.DRSEnabled(d);
+                    g.Lights = F.HeadlightsActive(d) >= 1 || F.LowBeamActive(d) >= 1 ? 1 : 0;
+                    g.HighBeam = F.HighBeamActive(d); g.LightFlash = F.HeadlightFlashActive(d); g.RainLight = F.RainLightsActive(d);
+                    g.Wipers = F.WipersActive(d) >= 1 || F.WiperLevel(d) >= 1 ? 1 : 0;
+                    g.Cruise = F.CruiseControlActive(d); g.Ignition = F.EngineIgnitionOn(d);
+                    g.Left = F.TurnIndicatorLeft(d); g.Right = F.TurnIndicatorRight(d); g.Hazard = F.HazardLightsActive(d);
+                    g.Abs = F.ABSActive(d); g.Tc = F.TCActive(d);
+                    g.FuelAlert = F.CarSettings_FuelAlertActive(d); g.FuelPct = F.FuelPercent(d);
+                    // Out of fuel: the engine cannot start, the fuel alert is what matters
+                    bool empty = F.MaxFuel(d) > 0 && g.FuelPct < 1;   // no tank size: fuel level unknown
+                    // The rpm check covers games that report the ignition but not "engine started"
+                    g.EngineOff = SteadyEngineOff(!empty && F.EngineIgnitionOn(d) >= 1 && F.EngineStarted(d) < 1 && F.Rpms(d) < 100, now) ? 1 : 0;
+                    g.Park = F.ParkingBrakeActive(d);
+                    if (g.Park < 1 && (Settings.GPark || (Settings.OverlayOn && Settings.OverlayCarState)))
+                    {
+                        object park = null;
+                        try { park = pluginManager.GetPropertyValue(ParkingBrakeEts2); } catch { }
+                        g.Park = N(park);
+                    }
                 }
                 Engine.SetGame(g);
             }
             catch { }
+        }
+
+        // Ignition on and engine off for at least 0.5 s: no false flash while a session loads or the starter turns.
+        bool SteadyEngineOff(bool off, long now)
+        {
+            if (!off) { engineOffSince = 0; return false; }
+            if (engineOffSince == 0) engineOffSince = now;
+            return (now - engineOffSince) / (double)Stopwatch.Frequency >= 0.5;
         }
 
         static double N(object o)
@@ -211,6 +241,61 @@ namespace PxnCb1
             DrawingImage img = new DrawingImage(g);
             img.Freeze();
             return img;
+        }
+    }
+
+    // SimHub's game data, looked up by name once: many of these properties only exist in recent SimHub versions, and reading
+    // a missing one directly would stop DataUpdate as a whole (MissingMethodException). Here a missing one reads as 0.
+    static class F
+    {
+        public static readonly Func<StatusDataBase, double> StartLightsSet = Get("StartLightsSet");
+        public static readonly Func<StatusDataBase, double> StartLightsGo = Get("StartLightsGo");
+        public static readonly Func<StatusDataBase, double> PitLimiterOn = Get("PitLimiterOn");
+        public static readonly Func<StatusDataBase, double> Flag_Checkered = Get("Flag_Checkered");
+        public static readonly Func<StatusDataBase, double> Flag_Yellow = Get("Flag_Yellow");
+        public static readonly Func<StatusDataBase, double> Flag_Blue = Get("Flag_Blue");
+        public static readonly Func<StatusDataBase, double> Flag_Red = Get("Flag_Red");
+        public static readonly Func<StatusDataBase, double> Flag_Black = Get("Flag_Black");
+        public static readonly Func<StatusDataBase, double> Flag_White = Get("Flag_White");
+        public static readonly Func<StatusDataBase, double> Flag_Green = Get("Flag_Green");
+        public static readonly Func<StatusDataBase, double> SpotterCarLeft = Get("SpotterCarLeft");
+        public static readonly Func<StatusDataBase, double> SpotterCarRight = Get("SpotterCarRight");
+        public static readonly Func<StatusDataBase, double> DRSAvailable = Get("DRSAvailable");
+        public static readonly Func<StatusDataBase, double> DRSEnabled = Get("DRSEnabled");
+        public static readonly Func<StatusDataBase, double> HeadlightsActive = Get("HeadlightsActive");
+        public static readonly Func<StatusDataBase, double> LowBeamActive = Get("LowBeamActive");
+        public static readonly Func<StatusDataBase, double> HighBeamActive = Get("HighBeamActive");
+        public static readonly Func<StatusDataBase, double> HeadlightFlashActive = Get("HeadlightFlashActive");
+        public static readonly Func<StatusDataBase, double> RainLightsActive = Get("RainLightsActive");
+        public static readonly Func<StatusDataBase, double> WipersActive = Get("WipersActive");
+        public static readonly Func<StatusDataBase, double> WiperLevel = Get("WiperLevel");
+        public static readonly Func<StatusDataBase, double> CruiseControlActive = Get("CruiseControlActive");
+        public static readonly Func<StatusDataBase, double> EngineIgnitionOn = Get("EngineIgnitionOn");
+        public static readonly Func<StatusDataBase, double> TurnIndicatorLeft = Get("TurnIndicatorLeft");
+        public static readonly Func<StatusDataBase, double> TurnIndicatorRight = Get("TurnIndicatorRight");
+        public static readonly Func<StatusDataBase, double> HazardLightsActive = Get("HazardLightsActive");
+        public static readonly Func<StatusDataBase, double> ABSActive = Get("ABSActive");
+        public static readonly Func<StatusDataBase, double> TCActive = Get("TCActive");
+        public static readonly Func<StatusDataBase, double> CarSettings_FuelAlertActive = Get("CarSettings_FuelAlertActive");
+        public static readonly Func<StatusDataBase, double> FuelPercent = Get("FuelPercent");
+        public static readonly Func<StatusDataBase, double> MaxFuel = Get("MaxFuel");
+        public static readonly Func<StatusDataBase, double> EngineStarted = Get("EngineStarted");
+        public static readonly Func<StatusDataBase, double> Rpms = Get("Rpms");
+        public static readonly Func<StatusDataBase, double> ParkingBrakeActive = Get("ParkingBrakeActive");
+
+        internal static Func<StatusDataBase, double> Get(string name)
+        {
+            try
+            {
+                PropertyInfo p = typeof(StatusDataBase).GetProperty(name);
+                if (p == null) return x => 0;
+                ParameterExpression d = Expression.Parameter(typeof(StatusDataBase), "d");
+                Expression v = Expression.Property(d, p);
+                Type inner = Nullable.GetUnderlyingType(p.PropertyType);
+                if (inner != null) v = Expression.Coalesce(v, Expression.Default(inner));
+                return Expression.Lambda<Func<StatusDataBase, double>>(Expression.Convert(v, typeof(double)), d).Compile();
+            }
+            catch { return x => 0; }   // no longer a number
         }
     }
 }

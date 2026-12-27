@@ -78,6 +78,9 @@ namespace PxnCb1
             rh = CreateFile(path, 0x80000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
             if (rh.IsInvalid) { hw.Dispose(); return false; }
             lock (wlk) { wh = hw; wfs = new FileStream(hw, FileAccess.Write, 64, false); lastKey = -1; }
+            // Appuis restés en attente lors du débranchement : ils se joueraient maintenant, en retard
+            byte[] old;
+            while (Reports.TryDequeue(out old)) { }
             rfs = new FileStream(rh, FileAccess.Read, 64, false);
             reading = true;
             FileStream fs = rfs;

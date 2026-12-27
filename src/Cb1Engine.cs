@@ -35,6 +35,7 @@ namespace PxnCb1
     public static class Cb1Layout
     {
         public static readonly List<Cb1Control> Controls = Build();
+        static readonly Dictionary<string, Cb1Control> ById = Controls.ToDictionary(c => c.Id);
 
         static Cb1Control HatCtl(string id, int value, string shape, double x, double y)
         {
@@ -83,7 +84,7 @@ namespace PxnCb1
         // Interrupteur n°1 : il revient tout seul au centre, donc il ne reste jamais « en position ».
         public static bool IsSpring(Cb1Control c) { return c.Kind == CtlKind.Position && c.Id.StartsWith("T1_"); }
 
-        public static Cb1Control Find(string id) { return Controls.FirstOrDefault(c => c.Id == id); }
+        public static Cb1Control Find(string id) { Cb1Control c; return id != null && ById.TryGetValue(id, out c) ? c : null; }
 
         // Anciens identifiants de l'outil PowerShell (« o1.b4 », « sel.3 ») vers les nouveaux.
         public static string FromLegacyId(string old)
@@ -120,6 +121,7 @@ namespace PxnCb1
         public int Speed = 5;
         public bool Reactive = true, GameOn = true;
         public bool GStart = true, GPit = true, GFlags = true, GBlink = true, GAbsTc = true, GFuel = true, GPark = true;
+        public bool GEngine, GSpot, GDrs;   // off by default: ignition on with the engine off, car alongside, DRS available
         public Dictionary<string, string> Colors = new Dictionary<string, string>();   // couleurs du jeu choisies
         public List<Cb1Rule> Rules = new List<Cb1Rule>();
         public string Lang = "auto";
@@ -130,6 +132,7 @@ namespace PxnCb1
         // On-screen overlay (see Cb1Overlay.cs). Labels: profile ("*" = all games, else SimHub's game name) -> control id -> text.
         public bool OverlayOn, OverlayLocked, OverlayPlaced, OverlayOnlyLabelled;
         public bool OverlayGameOnly = true;
+        public bool OverlayCarState = true;   // light up the labels whose function is active in the game (see Cb1CarState.cs)
         public string OverlayMode = "Always", OverlayKey = "TALK";
         public int OverlaySeconds = 4;
         public double OverlayX, OverlayY, OverlayScale = 1.0, OverlayOpacity = 0.8;
@@ -143,6 +146,11 @@ namespace PxnCb1
         public bool Launched;   // game running at all (menus and pause included)
         public string Game = "";
         public double StartSet, StartGo, PitLim, Checkered, Yellow, Blue, Left, Right, Hazard, Abs, Tc, FuelAlert, FuelPct, Park;
+        public double EngineOff;   // 1 = ignition on, engine not running
+        public double FlagRed, FlagBlack, FlagWhite, FlagGreen, CarNear, DrsReady, DrsOn;
+        public double BlackAt, WhiteAt, GreenAt;   // engine time when the flag came out, set by SetGame
+        // Only shown on the overlay
+        public double Lights, HighBeam, LightFlash, RainLight, Wipers, Cruise, Ignition;
         public long Stamp;      // Stopwatch.GetTimestamp(): not affected by system clock corrections
     }
 
@@ -159,11 +167,12 @@ namespace PxnCb1
 
         // Options de jeu et leurs couleurs réglables, avec les valeurs par défaut.
         public static readonly string[][] GameColorKeys = {
-            new[] { "GStart", "StartSet", "StartGo" }, new[] { "GPit", "Pit" }, new[] { "GFlags", "Yellow", "Blue", "Checkered" },
-            new[] { "GBlink", "Blink" }, new[] { "GAbsTc", "Abs", "Tc" }, new[] { "GFuel", "Fuel" }, new[] { "GPark", "Park" } };
+            new[] { "GStart", "StartSet", "StartGo" }, new[] { "GPit", "Pit" }, new[] { "GFlags", "Yellow", "Blue", "Checkered", "FlagRed", "FlagBlack", "FlagWhite", "FlagGreen" },
+            new[] { "GBlink", "Blink" }, new[] { "GSpot", "Spot" }, new[] { "GAbsTc", "Abs", "Tc" }, new[] { "GDrs", "Drs" }, new[] { "GFuel", "Fuel" }, new[] { "GPark", "Park" }, new[] { "GEngine", "Engine" } };
         public static readonly Dictionary<string, string> DefaultColors = new Dictionary<string, string> {
             { "StartSet", "FF0000" }, { "StartGo", "00FF00" }, { "Pit", "A000FF" }, { "Yellow", "FFC800" }, { "Blue", "003CFF" },
-            { "Checkered", "FFFFFF" }, { "Blink", "FF5A00" }, { "Abs", "FF7800" }, { "Tc", "00DCFF" }, { "Fuel", "FF0000" }, { "Park", "780000" } };
+            { "Checkered", "FFFFFF" }, { "Blink", "FF5A00" }, { "Abs", "FF7800" }, { "Tc", "00DCFF" }, { "Fuel", "FF0000" }, { "Park", "780000" }, { "Engine", "FF0080" },
+            { "FlagRed", "FF0000" }, { "FlagBlack", "FF0000" }, { "FlagWhite", "FFFFFF" }, { "FlagGreen", "00FF00" }, { "Spot", "FF00FF" }, { "Drs", "00FF50" } };
 
         [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint p);
         [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint p);
@@ -210,7 +219,50 @@ namespace PxnCb1
         public double Now { get { return clock.Elapsed.TotalSeconds; } }
         public bool DemoRunning { get { lock (demoLock) return demoStart >= 0; } }
 
-        public void SetGame(GameSnap g) { g.Stamp = Stopwatch.GetTimestamp(); game = g; }
+        public void SetGame(GameSnap g)
+        {
+            GameSnap p = game;
+            double t = Now;
+            g.BlackAt = CameOut(g.FlagBlack, p == null ? 0 : p.FlagBlack, p == null ? t : p.BlackAt, t);
+            g.WhiteAt = CameOut(g.FlagWhite, p == null ? 0 : p.FlagWhite, p == null ? t : p.WhiteAt, t);
+            g.GreenAt = CameOut(g.FlagGreen, p == null ? 0 : p.FlagGreen, p == null ? t : p.GreenAt, t);
+            // Hidden by a more important flag before its time is up: starts again once it can be seen
+            if (g.FlagRed >= 1 || (g.FlagBlack >= 1 && t - g.BlackAt < BlackSecs) || g.Checkered >= 1 || g.Yellow >= 1 || g.Blue >= 1)
+            {
+                if (t - g.WhiteAt < WhiteSecs) g.WhiteAt = t;
+                if (t - g.GreenAt < GreenSecs) g.GreenAt = t;
+            }
+            if (g.FlagWhite >= 1 && t - g.WhiteAt < WhiteSecs && t - g.GreenAt < GreenSecs) g.GreenAt = t;
+            g.Stamp = Stopwatch.GetTimestamp();
+            game = g;
+        }
+
+        const double BlackSecs = 8, WhiteSecs = 6, GreenSecs = 3;   // how long these flags are shown
+
+        static double CameOut(double now, double before, double since, double t) { return now >= 1 && before >= 1 ? since : t; }
+
+        // Overlay: the game data to light up the labels with (the demo's while one runs), or null.
+        public GameSnap CarState()
+        {
+            double ds; string dk;
+            lock (demoLock) { ds = demoStart; dk = demoKey; }
+            GameSnap g = ds >= 0 ? DemoSnap(Now - ds, dk) : CurrentGame();
+            return g != null && g.Running ? g : null;
+        }
+
+        // Overlay: should ENGINE START pulse? (ignition on, engine off; also during the demo of this option)
+        public bool EngineHint
+        {
+            get
+            {
+                double ds; string dk;
+                lock (demoLock) { ds = demoStart; dk = demoKey; }
+                if (ds >= 0) { GameSnap d = DemoSnap(Now - ds, dk); return d != null && d.EngineOff >= 1; }
+                if (!Settings.GameOn || !Settings.GEngine || Settings.LedSource == SrcDevice) return false;
+                GameSnap g = CurrentGame();
+                return g != null && g.Running && g.EngineOff >= 1;
+            }
+        }
 
         // Last game SimHub reported, even when it is no longer running ("" if none yet).
         public string GameName { get { GameSnap g = game; return g == null || g.Game == null ? "" : g.Game; } }
@@ -543,14 +595,14 @@ namespace PxnCb1
         // justes quand la règle, une option ou la connexion change pendant que la commande est active.
         void SyncHolds(double t)
         {
-            List<string> want = new List<string>();
+            List<string> want = null;   // créée seulement s'il y a une telle réaction : ce code tourne 50 fois par seconde
             if (Settings.Reactive && Settings.LedSource != SrcDevice)
-                lock (Lock) foreach (Cb1Rule rule in Settings.Rules) if (WhileActive(rule)) want.Add(rule.Id);
-            want.RemoveAll(id => { Cb1Control c = Cb1Layout.Find(id); return c == null || c.Kind == CtlKind.Pulse || !IsOn(c); });
+                lock (Lock) foreach (Cb1Rule rule in Settings.Rules) if (WhileActive(rule)) { if (want == null) want = new List<string>(); want.Add(rule.Id); }
+            if (want != null) want.RemoveAll(id => { Cb1Control c = Cb1Layout.Find(id); return c == null || c.Kind == CtlKind.Pulse || !IsOn(c); });
             lock (reactLock)
             {
-                foreach (string id in holds.Keys.ToArray()) if (!want.Contains(id)) holds.Remove(id);
-                foreach (string id in want) if (!holds.ContainsKey(id)) holds[id] = t;
+                if (holds.Count > 0) foreach (string id in holds.Keys.ToArray()) if (want == null || !want.Contains(id)) holds.Remove(id);
+                if (want != null) foreach (string id in want) if (!holds.ContainsKey(id)) holds[id] = t;
             }
         }
 
@@ -648,9 +700,15 @@ namespace PxnCb1
             if ((demo || s.GPit) && g.PitLim >= 1) { int c = ParseHex(GetColor("Pit")); return Blink(t, 0.25) ? c : Dim(c, 0.15); }
             if (demo || s.GFlags)
             {
+                // Some games keep the black, white or green flag out for a whole lap or more: shown for a few seconds only,
+                // so that it does not hide the other signals.
+                if (g.FlagRed >= 1) return Blink(t, 0.2) ? ParseHex(GetColor("FlagRed")) : 0;
+                if (g.FlagBlack >= 1 && (demo || t - g.BlackAt < BlackSecs)) return Blink(t, 0.3) ? ParseHex(GetColor("FlagBlack")) : 0xFFFFFF;
                 if (g.Checkered >= 1) return Blink(t, 0.3) ? ParseHex(GetColor("Checkered")) : 0;
                 if (g.Yellow >= 1) return ParseHex(GetColor("Yellow"));
                 if (g.Blue >= 1) { int c = ParseHex(GetColor("Blue")); return Blink(t, 0.5) ? c : Dim(c, 0.15); }
+                if (g.FlagWhite >= 1 && (demo || t - g.WhiteAt < WhiteSecs)) return ParseHex(GetColor("FlagWhite"));
+                if (g.FlagGreen >= 1 && (demo || t - g.GreenAt < GreenSecs)) return ParseHex(GetColor("FlagGreen"));
             }
             if (demo || s.GBlink)
             {
@@ -661,10 +719,17 @@ namespace PxnCb1
                 if (signal && !demo) lastBlinkOn = t;
                 if (demo ? signal : t - lastBlinkOn < 0.9) return Blink(t, 0.4) ? ParseHex(GetColor("Blink")) : 0;
             }
+            if ((demo || s.GSpot) && g.CarNear >= 1) return ParseHex(GetColor("Spot"));
             if (demo || s.GAbsTc)
             {
                 if (g.Abs >= 1) return Blink(t, 0.12) ? ParseHex(GetColor("Abs")) : 0;
                 if (g.Tc >= 1) return Blink(t, 0.12) ? ParseHex(GetColor("Tc")) : 0;
+            }
+            if ((demo || s.GDrs) && g.DrsReady >= 1 && g.DrsOn < 1) return Blink(t, 0.2) ? ParseHex(GetColor("Drs")) : 0;
+            if ((demo || s.GEngine) && g.EngineOff >= 1)
+            {
+                double te = Math.Floor(t * 10) / 10;   // 10 images/s ; pulsation lente (2 s)
+                return Dim(ParseHex(GetColor("Engine")), 0.08 + 0.92 * (1 - Math.Cos(2 * Math.PI * te / 2)) / 2);
             }
             if ((demo || s.GFuel) && (g.FuelAlert >= 1 || (g.FuelPct > 0 && g.FuelPct < 8)))
             {
@@ -675,7 +740,7 @@ namespace PxnCb1
             return -1;
         }
 
-        // Démo sans jeu : complète (17 s) ou d'une seule option (3 à 4,5 s).
+        // Démo sans jeu : complète (24 s) ou d'une seule option (3 à 7 s).
         static GameSnap DemoSnap(double e, string key)
         {
             GameSnap h = new GameSnap { Running = true, Game = "Démo" };
@@ -684,26 +749,66 @@ namespace PxnCb1
                 if (e < 2) h.StartSet = 1;
                 else if (e < 3) h.StartGo = 1;
                 else if (e < 4.5) h.PitLim = 1;
-                else if (e < 6) h.Yellow = 1;
-                else if (e < 7.5) h.Blue = 1;
-                else if (e < 9.5) h.Left = 1;
-                else if (e < 11) h.Abs = 1;
-                else if (e < 12.5) h.Tc = 1;
-                else if (e < 14) h.FuelAlert = 1;
-                else if (e < 15.5) h.Checkered = 1;
-                else if (e < 17) h.Park = 1;
+                else if (e < 5.5) h.Yellow = 1;
+                else if (e < 7) h.Blue = 1;
+                else if (e < 8) h.FlagRed = 1;
+                else if (e < 9.5) h.FlagBlack = 1;
+                else if (e < 10.5) h.FlagWhite = 1;
+                else if (e < 11.5) h.FlagGreen = 1;
+                else if (e < 13) h.Checkered = 1;
+                else if (e < 14.5) h.Left = 1;
+                else if (e < 15.5) h.CarNear = 1;
+                else if (e < 16.5) h.Abs = 1;
+                else if (e < 17.5) h.Tc = 1;
+                else if (e < 19) h.DrsReady = 1;
+                else if (e < 20.5) h.FuelAlert = 1;
+                else if (e < 21.5) h.Park = 1;
+                else if (e < 24) h.EngineOff = 1;
                 else return null;
+                return h;
+            }
+            // One colour of an option that has several ("c." + colour key)
+            if (key.StartsWith("c."))
+            {
+                if (e >= 3) return null;
+                switch (key)
+                {
+                    case "c.StartSet": h.StartSet = 1; break;
+                    case "c.StartGo": h.StartGo = 1; break;
+                    case "c.Yellow": h.Yellow = 1; break;
+                    case "c.Blue": h.Blue = 1; break;
+                    case "c.Checkered": h.Checkered = 1; break;
+                    case "c.FlagRed": h.FlagRed = 1; break;
+                    case "c.FlagBlack": h.FlagBlack = 1; break;
+                    case "c.FlagWhite": h.FlagWhite = 1; break;
+                    case "c.FlagGreen": h.FlagGreen = 1; break;
+                    case "c.Abs": h.Abs = 1; break;
+                    case "c.Tc": h.Tc = 1; break;
+                    default: return null;
+                }
                 return h;
             }
             switch (key)
             {
                 case "GStart": if (e >= 3) return null; if (e < 1.8) h.StartSet = 1; else h.StartGo = 1; break;
                 case "GPit": if (e >= 3) return null; h.PitLim = 1; break;
-                case "GFlags": if (e >= 4.5) return null; if (e < 1.5) h.Yellow = 1; else if (e < 3) h.Blue = 1; else h.Checkered = 1; break;
+                case "GFlags": 
+                    if (e >= 7) return null;
+                    if (e < 1) h.Yellow = 1;
+                    else if (e < 2) h.Blue = 1;
+                    else if (e < 3) h.Checkered = 1;
+                    else if (e < 4) h.FlagRed = 1;
+                    else if (e < 5) h.FlagBlack = 1;
+                    else if (e < 6) h.FlagWhite = 1;
+                    else h.FlagGreen = 1;
+                    break;
+                case "GSpot": if (e >= 3) return null; h.CarNear = 1; break;
+                case "GDrs": if (e >= 4) return null; if (e < 2.5) h.DrsReady = 1; else h.DrsOn = 1; break;
                 case "GBlink": if (e >= 3) return null; h.Left = 1; break;
                 case "GAbsTc": if (e >= 3) return null; if (e < 1.5) h.Abs = 1; else h.Tc = 1; break;
                 case "GFuel": if (e >= 3.6) return null; h.FuelAlert = 1; break;
                 case "GPark": if (e >= 3) return null; h.Park = 1; break;
+                case "GEngine": if (e >= 4) return null; h.EngineOff = 1; break;
                 default: return null;
             }
             return h;

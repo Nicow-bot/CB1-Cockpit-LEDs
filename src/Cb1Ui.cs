@@ -16,6 +16,7 @@ namespace PxnCb1
         static readonly string[] Presets = { "FF0000", "FF6400", "FFC800", "00FF00", "00FFFF", "0000FF", "8000FF", "FF0080", "FFFFFF", "000000" };
         static readonly Brush StateRed = Frozen(Color.FromRgb(0xFF, 0x2A, 0x2A));
         static readonly Brush Outline = Frozen(Color.FromRgb(0x15, 0x17, 0x1A));
+        static readonly Brush FrameOff = Frozen(Color.FromRgb(0x3A, 0x3F, 0x46));
         static readonly Brush KnobRim = Frozen(Color.FromRgb(0x55, 0x5B, 0x63));
 
         readonly Cb1LedsPlugin plugin;
@@ -23,13 +24,17 @@ namespace PxnCb1
         readonly Dictionary<string, Ellipse> badges = new Dictionary<string, Ellipse>();
         readonly Dictionary<string, Brush> caps = new Dictionary<string, Brush>();
         readonly DispatcherTimer timer = new DispatcherTimer();
-        TextBlock status, lastCtl, gameStatus, rulesText, killMark, toggleText;
+        TextBlock status, lastCtl, gameStatus, killMark, toggleText;
         Border toggleBox;
         Border preview, baseSwatch;
         Slider speed;
         Cb1SourcePanel source;
         Cb1OverlayPanel overlay;
-        StackPanel gamePanel;
+        StackPanel gamePanel, rulesPanel;
+        TextBlock paused;
+        Rectangle boxFrame;
+        string shownRules;
+        static int openTab;                // stays on the same tab when the page is built again
         CheckBox reactive;
         bool dirty;
         DateTime dirtySince;
@@ -43,7 +48,11 @@ namespace PxnCb1
             Loc.Set(S.Lang);
             Content = BuildPage();
             timer.Interval = TimeSpan.FromMilliseconds(80);
-            timer.Tick += delegate { Refresh(); };
+            timer.Tick += delegate
+            {
+                if (IsVisible) Refresh();   // nothing to redraw while another SimHub page is shown
+                SaveIfDue();
+            };
             Loaded += delegate { timer.Start(); Cb1Overlay.PageOpen = IsVisible; };
             Unloaded += delegate { timer.Stop(); FlushSave(); Cb1Overlay.PageOpen = false; };
             // Another SimHub page shown: an unlocked overlay hides
@@ -51,32 +60,70 @@ namespace PxnCb1
         }
 
         void Changed() { dirty = true; dirtySince = DateTime.Now; }
-        void FlushSave() { if (dirty) { dirty = false; plugin.Save(); } }
+        // A failed save stays pending and is tried again a second later
+        void FlushSave() { if (dirty) { dirty = !plugin.Save(); dirtySince = DateTime.Now; } }
+        void SaveIfDue() { if (dirty && (DateTime.Now - dirtySince).TotalSeconds > 1) FlushSave(); }
 
         static SolidColorBrush Frozen(Color c) { SolidColorBrush b = new SolidColorBrush(c); b.Freeze(); return b; }
         static SolidColorBrush BrushOf(int c) { return Frozen(Color.FromRgb((byte)((c >> 16) & 255), (byte)((c >> 8) & 255), (byte)(c & 255))); }
         static SolidColorBrush BrushOf(string hex) { return BrushOf(Cb1Engine.ParseHex(hex)); }
 
         // ---------- mise en page ----------
+        const double PageWidth = 340 + 24 + 600;
+
         UIElement BuildPage()
         {
-            shapes.Clear(); badges.Clear(); caps.Clear();
+            shapes.Clear(); badges.Clear(); caps.Clear(); shownRules = null;
             StackPanel page = new StackPanel { Margin = new Thickness(14) };
+            page.Children.Add(BuildHeader());
 
-            DockPanel head = new DockPanel { LastChildFill = false };
+            // The box on the left, whatever the tab; the tabs go below it in a narrow window
+            WrapPanel columns = new WrapPanel();
+            columns.Children.Add(BuildLeft());
+
+            StackPanel right = new StackPanel { Width = 600, VerticalAlignment = VerticalAlignment.Top };
+            UIElement[] pages = { BuildBoxTab(), BuildGameTab(), overlay = new Cb1OverlayPanel(() => plugin, Changed) };
+            string[] names = { Loc.T("tab.box"), Loc.T("game"), Loc.T("ov.header") };
+            StackPanel bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+            right.Children.Add(bar);
+            for (int i = 0; i < pages.Length; i++)
+            {
+                int n = i;
+                RadioButton tab = Cb1Look.Tab(names[i]);
+                tab.Checked += delegate { openTab = n; for (int k = 0; k < pages.Length; k++) pages[k].Visibility = k == n ? Visibility.Visible : Visibility.Collapsed; };
+                bar.Children.Add(tab);
+                right.Children.Add(pages[i]);
+                tab.IsChecked = i == openTab;
+                if (i != openTab) pages[i].Visibility = Visibility.Collapsed;
+            }
+            right.Children.Add(new TextBlock { Text = Loc.T("disclaimer"), Opacity = 0.5, Margin = new Thickness(0, 4, 0, 0), FontSize = 11 });
+            columns.Children.Add(right);
+            page.Children.Add(columns);
+
+            Grid outer = new Grid();
+            outer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = PageWidth + 28 });
+            outer.Children.Add(page);
+            return new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = outer };
+        }
+
+        UIElement BuildHeader()
+        {
+            DockPanel head = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 0, 14) };
             StackPanel titles = new StackPanel();
             Version ver = typeof(Cb1LedsPlugin).Assembly.GetName().Version;
             TextBlock title = new TextBlock { FontSize = 22, FontWeight = FontWeights.Bold };
             title.Inlines.Add(new System.Windows.Documents.Run(Cb1LedsPlugin.Title));
             title.Inlines.Add(new System.Windows.Documents.Run("  v" + ver.Major + "." + ver.Minor + "." + ver.Build) { FontSize = 13, FontWeight = FontWeights.Normal, Foreground = Brushes.Gray });
             titles.Children.Add(title);
-            status = new TextBlock { Margin = new Thickness(0, 2, 0, 12), FontSize = 13 };
+            status = new TextBlock { Margin = new Thickness(0, 2, 0, 0), FontSize = 13 };
             titles.Children.Add(status);
             DockPanel.SetDock(titles, Dock.Left);
             head.Children.Add(titles);
-            StackPanel langRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(30, 6, 0, 0) };
-            langRow.Children.Add(new TextBlock { Text = Loc.T("language"), VerticalAlignment = VerticalAlignment.Center });
-            ComboBox lang = new ComboBox { Width = 130 };
+
+            StackPanel tools = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            tools.Children.Add(LinkButton("fb.idea", IdeasUrl));
+            tools.Children.Add(LinkButton("fb.rate", PluginUrl));
+            ComboBox lang = new ComboBox { Width = 130, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = Loc.T("language").Trim(' ', ':') };
             lang.Items.Add(new ComboBoxItem { Content = Loc.T("auto"), Tag = "auto" });
             for (int i = 0; i < Loc.Codes.Length; i++) lang.Items.Add(new ComboBoxItem { Content = Loc.Names[i], Tag = Loc.Codes[i] });
             lang.SelectedItem = lang.Items.Cast<ComboBoxItem>().FirstOrDefault(x => (string)x.Tag == (S.Lang ?? "auto")) ?? lang.Items[0];
@@ -89,21 +136,30 @@ namespace PxnCb1
                 Cb1Overlay.Touch();   // the overlay redraws its texts in the new language
                 Dispatcher.BeginInvoke(new Action(() => { Content = BuildPage(); Refresh(); }));
             };
-            langRow.Children.Add(lang);
-            DockPanel.SetDock(langRow, Dock.Left);
-            head.Children.Add(langRow);
-            page.Children.Add(head);
+            tools.Children.Add(lang);
+            DockPanel.SetDock(tools, Dock.Right);
+            head.Children.Add(tools);
+            // Narrow window: the buttons go below the title
+            head.SizeChanged += delegate
+            {
+                bool narrow = head.ActualWidth < 760;
+                DockPanel.SetDock(titles, narrow ? Dock.Top : Dock.Left);
+                DockPanel.SetDock(tools, narrow ? Dock.Top : Dock.Right);
+                tools.Margin = new Thickness(0, narrow ? 8 : 0, 0, 0);
+            };
+            return head;
+        }
 
-            Grid grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            // Colonne de gauche : le boîtier
-            StackPanel left = new StackPanel { Margin = new Thickness(0, 0, 28, 0) };
-            left.Children.Add(Header(Loc.T("reactions")));
-            left.Children.Add(Note(Loc.T("reactHelp"), 0.8, 340));
+        // Left column: the box, always in sight
+        UIElement BuildLeft()
+        {
+            StackPanel left = new StackPanel { Width = 340, Margin = new Thickness(0, 0, 24, 14), VerticalAlignment = VerticalAlignment.Top };
             left.Children.Add(BuildBox());
-            left.Children.Add(Note(Loc.T("legend"), 0.7, 340));
+            StackPanel prevRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 2) };
+            preview = new Border { Width = 36, Height = 18, CornerRadius = new CornerRadius(4), BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1) };
+            prevRow.Children.Add(preview);
+            prevRow.Children.Add(new TextBlock { Text = "  " + Loc.T("shown"), VerticalAlignment = VerticalAlignment.Center, Opacity = 0.8, FontSize = 11.5 });
+            left.Children.Add(prevRow);
             // Bandeau visible quand une réaction « Bascule » est allumée
             DockPanel tp = new DockPanel();
             Button off = new Button { Content = Loc.T("toggleOff"), Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -112,40 +168,34 @@ namespace PxnCb1
             tp.Children.Add(off);
             toggleText = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.White, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
             tp.Children.Add(toggleText);
-            toggleBox = new Border { Background = BrushOf("#8A2A12"), CornerRadius = new CornerRadius(5), Padding = new Thickness(8, 6, 8, 6), Margin = new Thickness(0, 4, 0, 4), MaxWidth = 340, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed, Child = tp };
+            toggleBox = new Border { Background = BrushOf("#8A2A12"), CornerRadius = new CornerRadius(5), Padding = new Thickness(8, 6, 8, 6), Margin = new Thickness(0, 4, 0, 4), Visibility = Visibility.Collapsed, Child = tp };
             left.Children.Add(toggleBox);
-            reactive = new CheckBox { Content = Loc.T("reactOn"), IsChecked = S.Reactive, Margin = new Thickness(0, 8, 0, 0) };
-            reactive.Checked += delegate { S.Reactive = true; Changed(); };
-            reactive.Unchecked += delegate { S.Reactive = false; E.ClearToggles(); Changed(); };
-            left.Children.Add(reactive);
-            lastCtl = new TextBlock { Margin = new Thickness(0, 6, 0, 0), Opacity = 0.8 };
+            left.Children.Add(Cb1Look.Note(Loc.T("reactHelp")));
+            left.Children.Add(Cb1Look.Note(Loc.T("legend")));
+            lastCtl = new TextBlock { Opacity = 0.8, FontSize = 11.5, TextWrapping = TextWrapping.Wrap };
             left.Children.Add(lastCtl);
-            rulesText = new TextBlock { Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap, MaxWidth = 340 };
-            left.Children.Add(rulesText);
-            Grid.SetColumn(left, 0);
-            grid.Children.Add(left);
+            return left;
+        }
 
-            // Colonne de droite : couleur, effets, jeu
-            StackPanel right = new StackPanel { MinWidth = 320, MaxWidth = 500, HorizontalAlignment = HorizontalAlignment.Left };
-            right.Children.Add(Header(Loc.T("source")));
-            source = new Cb1SourcePanel(() => plugin, Changed);
-            right.Children.Add(source);
-            right.Children.Add(Header(Loc.T("baseColor")));
-            StackPanel row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-            baseSwatch = new Border { Width = 46, Height = 30, CornerRadius = new CornerRadius(5), BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center };
-            Button pick = new Button { Content = Loc.T("pick"), Margin = new Thickness(10, 0, 0, 0), Padding = new Thickness(10, 4, 10, 4) };
+        // Tab 1: base colour, button reactions, effects source
+        UIElement BuildBoxTab()
+        {
+            StackPanel tab = new StackPanel();
+
+            StackPanel colors = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+            baseSwatch = new Border { Width = 46, Height = 28, CornerRadius = new CornerRadius(5), BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center };
+            Button pick = Cb1Look.Button(Loc.T("pickShort"));
+            pick.Margin = new Thickness(8, 0, 14, 0);
             pick.Click += delegate { int c; if (PickColor((S.R << 16) | (S.G << 8) | S.B, out c)) SetBase(c); };
-            row.Children.Add(baseSwatch);
-            row.Children.Add(pick);
-            right.Children.Add(row);
-            right.Children.Add(PresetRow(SetBase));
+            colors.Children.Add(baseSwatch);
+            colors.Children.Add(pick);
+            WrapPanel presets = PresetRow(SetBase);
+            presets.Margin = new Thickness(0, 5, 0, 0);
+            presets.VerticalAlignment = VerticalAlignment.Center;
+            colors.Children.Add(presets);
 
-            right.Children.Add(Label(Loc.T("brightness")));
             Slider bright = new Slider { Minimum = 0, Maximum = 8, TickFrequency = 1, IsSnapToTickEnabled = true, TickPlacement = System.Windows.Controls.Primitives.TickPlacement.BottomRight, Value = S.Bright };
             bright.ValueChanged += delegate { S.Bright = (int)bright.Value; Changed(); };
-            right.Children.Add(bright);
-
-            right.Children.Add(Label(Loc.T("effect")));
             ComboBox effect = new ComboBox { Width = 200, HorizontalAlignment = HorizontalAlignment.Left };
             foreach (string fx in Cb1Engine.Effects) effect.Items.Add(new ComboBoxItem { Content = Loc.T("fx." + fx), Tag = fx });
             effect.SelectedItem = effect.Items.Cast<ComboBoxItem>().FirstOrDefault(x => (string)x.Tag == S.Effect) ?? effect.Items[0];
@@ -155,84 +205,177 @@ namespace PxnCb1
                 if (it == null) return;
                 S.Effect = (string)it.Tag; speed.IsEnabled = S.Effect != "Fixe"; Changed();
             };
-            right.Children.Add(effect);
-            right.Children.Add(Label(Loc.T("speed")));
             speed = new Slider { Minimum = 1, Maximum = 10, TickFrequency = 1, IsSnapToTickEnabled = true, Value = S.Speed, IsEnabled = S.Effect != "Fixe" };
             speed.ValueChanged += delegate { S.Speed = (int)speed.Value; Changed(); };
-            right.Children.Add(speed);
+            tab.Children.Add(Cb1Look.Card(Loc.T("baseColor"), null, colors,
+                Cb1Look.Row(Loc.T("brightness"), bright), Cb1Look.Row(Loc.T("effect"), effect), Cb1Look.Row(Loc.T("speed"), speed)));
 
-            StackPanel prevRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
-            preview = new Border { Width = 46, Height = 22, CornerRadius = new CornerRadius(4), BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1) };
-            prevRow.Children.Add(preview);
-            prevRow.Children.Add(new TextBlock { Text = "  " + Loc.T("shown"), VerticalAlignment = VerticalAlignment.Center, Opacity = 0.8 });
-            right.Children.Add(prevRow);
+            reactive = new CheckBox { Content = Loc.T("reactOn"), IsChecked = S.Reactive, Margin = new Thickness(0, 0, 0, 6) };
+            reactive.Checked += delegate { S.Reactive = true; Changed(); };
+            reactive.Unchecked += delegate { S.Reactive = false; E.ClearToggles(); Changed(); };
+            rulesPanel = new StackPanel();
+            tab.Children.Add(Cb1Look.Card(Loc.T("reactions"), null, reactive, rulesPanel));
 
-            right.Children.Add(Header(Loc.T("game")));
-            // Greyed out when the SimHub device alone drives the CB1
-            gamePanel = new StackPanel();
-            CheckBox gameOn = new CheckBox { Content = Loc.T("gameOn"), IsChecked = S.GameOn, Margin = new Thickness(0, 0, 0, 4) };
-            gameOn.Checked += delegate { S.GameOn = true; Changed(); };
-            gameOn.Unchecked += delegate { S.GameOn = false; Changed(); };
-            gamePanel.Children.Add(gameOn);
-            gamePanel.Children.Add(Note(Loc.T("gameHelp"), 0.7, 480));
-            foreach (string[] opt in Cb1Engine.GameColorKeys) gamePanel.Children.Add(GameRow(opt));
-            Button demo = new Button { Content = Loc.T("demo"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 4), Padding = new Thickness(10, 4, 10, 4) };
-            demo.Click += delegate { E.StartDemo(null); };
-            gamePanel.Children.Add(demo);
-            right.Children.Add(gamePanel);
-            gameStatus = new TextBlock { Opacity = 0.8, TextWrapping = TextWrapping.Wrap };
-            right.Children.Add(gameStatus);
-            right.Children.Add(Note(Loc.T("layers"), 0.6, 480));
-            right.Children.Add(Header(Loc.T("ov.header")));
-            overlay = new Cb1OverlayPanel(() => plugin, Changed);
-            right.Children.Add(overlay);
-            right.Children.Add(new TextBlock { Text = Loc.T("disclaimer"), Opacity = 0.5, Margin = new Thickness(0, 14, 0, 0), FontSize = 11 });
-            Grid.SetColumn(right, 1);
-            grid.Children.Add(right);
-
-            page.Children.Add(grid);
-            return new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, Content = page };
+            source = new Cb1SourcePanel(() => plugin, Changed);
+            tab.Children.Add(Cb1Look.Card(Loc.T("source"), null, source));
+            return tab;
         }
 
-        // Une option de jeu : case à cocher, pastilles de couleur réglables, bouton ▶ pour l'essayer.
+        // Tab 2: game colours
+        static readonly string[] RaceOptions = { "GStart", "GPit", "GSpot" };
+
+        UIElement BuildGameTab()
+        {
+            StackPanel tab = new StackPanel();
+            paused = new TextBlock { Text = Loc.T("paused"), TextWrapping = TextWrapping.Wrap, Foreground = BrushOf("#E8A23A"), Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed };
+            tab.Children.Add(paused);
+            // Greyed out when the SimHub device alone drives the CB1
+            gamePanel = new StackPanel();
+            tab.Children.Add(gamePanel);
+
+            CheckBox gameOn = new CheckBox { Content = Loc.T("gameOn"), IsChecked = S.GameOn, Margin = new Thickness(0, 0, 0, 6) };
+            gameOn.Checked += delegate { S.GameOn = true; Changed(); };
+            gameOn.Unchecked += delegate { S.GameOn = false; Changed(); };
+            DockPanel demoRow = new DockPanel { LastChildFill = true };
+            Button demo = Cb1Look.Button(Loc.T("demo"));
+            demo.Click += delegate { E.StartDemo(null); };
+            DockPanel.SetDock(demo, Dock.Left);
+            demoRow.Children.Add(demo);
+            gameStatus = new TextBlock { Opacity = 0.8, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+            demoRow.Children.Add(gameStatus);
+            gamePanel.Children.Add(Cb1Look.Card(Loc.T("game"), Loc.T("layers"), gameOn, demoRow, Cb1Look.Note(Loc.T("gameHelp"))));
+
+            List<UIElement> race = new List<UIElement>(), car = new List<UIElement>();
+            string[] flags = null;
+            foreach (string[] opt in Cb1Engine.GameColorKeys)
+            {
+                if (opt[0] == "GFlags") flags = opt;
+                else (RaceOptions.Contains(opt[0]) ? race : car).Add(GameRow(opt));
+            }
+            gamePanel.Children.Add(Cb1Look.Card(Loc.T("g.race"), null, race.ToArray()));
+            gamePanel.Children.Add(Cb1Look.Card(Loc.T("GFlags"), Loc.T("flagsHelp"), FlagRows(flags)));
+            gamePanel.Children.Add(Cb1Look.Card(Loc.T("g.car"), null, car.ToArray()));
+            return tab;
+        }
+
+        CheckBox OptionBox(string key, string text)
+        {
+            System.Reflection.FieldInfo f = typeof(Cb1Settings).GetField(key);
+            CheckBox cb = new CheckBox { Content = text, IsChecked = (bool)f.GetValue(S), VerticalAlignment = VerticalAlignment.Center };
+            cb.Checked += delegate { f.SetValue(S, true); Changed(); };
+            cb.Unchecked += delegate { f.SetValue(S, false); Changed(); };
+            return cb;
+        }
+
+        // Two-tone for the flags that alternate between two colours
+        Brush SignalBrush(string colorKey)
+        {
+            SolidColorBrush b = BrushOf(E.GetColor(colorKey));
+            if (colorKey != "FlagBlack" && colorKey != "Checkered") return b;
+            Color other = colorKey == "FlagBlack" ? Colors.White : Colors.Black;
+            LinearGradientBrush two = new LinearGradientBrush(new GradientStopCollection { new GradientStop(b.Color, 0), new GradientStop(b.Color, 0.5), new GradientStop(other, 0.5), new GradientStop(other, 1) }, new Point(0, 0), new Point(1, 1));
+            two.Freeze();
+            return two;
+        }
+
+        // demo: what ▶ shows, also shown once a new colour is picked
+        Button ColorButton(string colorKey, string demo)
+        {
+            Button sw = Cb1Look.Swatch(22, SignalBrush(colorKey), Loc.T("c." + colorKey));
+            sw.Click += delegate
+            {
+                int c;
+                if (!PickColor(Cb1Engine.ParseHex(E.GetColor(colorKey)), out c)) return;
+                E.SetColor(colorKey, c); sw.Background = SignalBrush(colorKey); Changed(); E.StartDemo(demo);
+            };
+            return sw;
+        }
+
+        // Une option de jeu : case à cocher, pastilles de couleur réglables (nommées s'il y en a plusieurs), bouton ▶ pour l'essayer.
         UIElement GameRow(string[] opt)
         {
             string key = opt[0];
-            System.Reflection.FieldInfo f = typeof(Cb1Settings).GetField(key);
-            DockPanel dp = new DockPanel { Margin = new Thickness(18, 2, 0, 2), LastChildFill = false };
-            CheckBox cb = new CheckBox { Content = Loc.T(key), IsChecked = (bool)f.GetValue(S), Width = 230, VerticalAlignment = VerticalAlignment.Center };
-            cb.Checked += delegate { f.SetValue(S, true); Changed(); };
-            cb.Unchecked += delegate { f.SetValue(S, false); Changed(); };
-            dp.Children.Add(cb);
+            DockPanel dp = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
+            StackPanel tools = new StackPanel { Orientation = Orientation.Horizontal };
             for (int i = 1; i < opt.Length; i++)
             {
-                string ck = opt[i];
-                Button sw = new Button { Width = 22, Height = 22, Margin = new Thickness(0, 0, 5, 0), BorderBrush = Brushes.Gray, ToolTip = Loc.T("c." + ck), Background = BrushOf(E.GetColor(ck)) };
-                sw.Click += delegate
-                {
-                    int c;
-                    if (!PickColor(Cb1Engine.ParseHex(E.GetColor(ck)), out c)) return;
-                    E.SetColor(ck, c); sw.Background = BrushOf(c); Changed(); E.StartDemo(key);
-                };
-                dp.Children.Add(sw);
+                if (opt.Length > 2) tools.Children.Add(new TextBlock { Text = Loc.T("c." + opt[i]), FontSize = 11.5, Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 6, 0) });
+                tools.Children.Add(ColorButton(opt[i], opt.Length > 2 ? "c." + opt[i] : key));
             }
-            Button play = new Button { Content = "▶", Width = 26, Height = 22, Padding = new Thickness(0), Margin = new Thickness(6, 0, 0, 0), ToolTip = Loc.T("try") };
-            play.Click += delegate { E.StartDemo(key); };
-            dp.Children.Add(play);
+            Button play = Cb1Look.Play(() => E.StartDemo(key));
+            play.Margin = new Thickness(10, 0, 0, 0);
+            tools.Children.Add(play);
+            DockPanel.SetDock(tools, Dock.Right);
+            dp.Children.Add(tools);
+            dp.Children.Add(OptionBox(key, Loc.T(key)));
             return dp;
         }
 
-        static TextBlock Header(string text)
+        // One line per flag: colour, name, ▶; in two columns
+        UIElement[] FlagRows(string[] opt)
         {
-            return new TextBlock { Text = text.ToUpperInvariant(), FontWeight = FontWeights.Bold, FontSize = 13, Margin = new Thickness(0, 12, 0, 6), Opacity = 0.9 };
+            CheckBox on = OptionBox(opt[0], Loc.T("flagsOn"));
+            on.Margin = new Thickness(0, 0, 0, 6);
+
+            System.Windows.Controls.Primitives.UniformGrid grid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(-12, 0, -12, 0) };
+            for (int i = 1; i < opt.Length; i++)
+            {
+                string demo = "c." + opt[i];
+                DockPanel row = new DockPanel { Margin = new Thickness(12, 3, 12, 3) };
+                Button sw = ColorButton(opt[i], demo);
+                DockPanel.SetDock(sw, Dock.Left);
+                row.Children.Add(sw);
+                Button play = Cb1Look.Play(() => E.StartDemo(demo));
+                DockPanel.SetDock(play, Dock.Right);
+                row.Children.Add(play);
+                row.Children.Add(new TextBlock { Text = Loc.T("f." + opt[i]), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) });
+                grid.Children.Add(row);
+            }
+            // Last cell: all the flags one after the other (indented like the names)
+            DockPanel last = new DockPanel { Margin = new Thickness(12, 3, 12, 3) };
+            Button all = Cb1Look.Play(() => E.StartDemo(opt[0]));
+            DockPanel.SetDock(all, Dock.Right);
+            last.Children.Add(all);
+            last.Children.Add(new TextBlock { Text = Loc.T("f.all"), Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(32, 0, 0, 0) });
+            grid.Children.Add(last);
+            return new UIElement[] { on, grid };
+        }
+
+        // The reactions set on the box; built again only when one changes (Refresh runs 12 times a second)
+        void RefreshRules()
+        {
+            List<Cb1Rule> rules = new List<Cb1Rule>();
+            lock (E.Lock) foreach (Cb1Rule r in S.Rules) rules.Add(new Cb1Rule { Id = r.Id, Color = r.Color, Action = r.Action });
+            string now = string.Join("|", rules.Select(r => r.Id + "," + r.Color + "," + r.Action));
+            if (now == shownRules) return;
+            shownRules = now;
+            rulesPanel.Children.Clear();
+            if (rules.Count == 0) rulesPanel.Children.Add(Cb1Look.Note(Loc.T("noRules")));
+            foreach (Cb1Rule r in rules)
+            {
+                Cb1Control c = Cb1Layout.Find(r.Id);
+                DockPanel row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
+                Ellipse dot = new Ellipse { Width = 14, Height = 14, Fill = BrushOf(r.Color), Stroke = Brushes.Gray, StrokeThickness = 1, VerticalAlignment = VerticalAlignment.Center };
+                DockPanel.SetDock(dot, Dock.Left);
+                row.Children.Add(dot);
+                if (c != null)
+                {
+                    string id = r.Id;
+                    Button edit = Cb1Look.Button(Loc.T("edit"));
+                    edit.Padding = new Thickness(10, 2, 10, 3);
+                    edit.Click += delegate { OpenEditor(id); };
+                    DockPanel.SetDock(edit, Dock.Right);
+                    row.Children.Add(edit);
+                }
+                TextBlock text = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 8, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+                text.Inlines.Add(new System.Windows.Documents.Run(c == null ? r.Id : Loc.Control(c)) { FontWeight = FontWeights.SemiBold });
+                text.Inlines.Add(new System.Windows.Documents.Run("   " + Loc.T("a." + r.Action)));
+                row.Children.Add(text);
+                rulesPanel.Children.Add(row);
+            }
         }
 
         static TextBlock Label(string text) { return new TextBlock { Text = text, Margin = new Thickness(0, 8, 0, 2) }; }
-
-        static TextBlock Note(string text, double opacity, double maxWidth)
-        {
-            return new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = maxWidth, HorizontalAlignment = HorizontalAlignment.Left, Opacity = opacity, Margin = new Thickness(0, 4, 0, 6), FontSize = 11.5 };
-        }
 
         WrapPanel PresetRow(Action<int> onPick)
         {
@@ -240,11 +383,24 @@ namespace PxnCb1
             foreach (string p in Presets)
             {
                 int c = Cb1Engine.ParseHex(p);
-                Button b = new Button { Width = 26, Height = 26, Margin = new Thickness(0, 0, 5, 5), Background = BrushOf(c), ToolTip = Loc.T("p." + p), BorderBrush = Brushes.Gray };
+                Button b = Cb1Look.Swatch(24, BrushOf(c), Loc.T("p." + p));
+                b.Margin = new Thickness(0, 0, 5, 5);
                 b.Click += delegate { onPick(c); };
                 w.Children.Add(b);
             }
             return w;
+        }
+
+        // The plugin's discussion and page on OverTake, opened in the user's browser. Nothing is sent by the plugin.
+        const string IdeasUrl = "https://www.overtake.gg/threads/303083/", PluginUrl = "https://www.overtake.gg/downloads/89761/";
+
+        static Button LinkButton(string key, string url)
+        {
+            Button b = Cb1Look.Button(Loc.T(key));
+            b.ToolTip = Loc.T(key + "Tip");
+            b.Margin = new Thickness(0, 0, 8, 0);
+            b.Click += delegate { try { System.Diagnostics.Process.Start(url); } catch { } };   // no default browser
+            return b;
         }
 
         void SetBase(int c)
@@ -269,9 +425,10 @@ namespace PxnCb1
         // ---------- le boîtier dessiné ----------
         Canvas BuildBox()
         {
-            Canvas cv = new Canvas { Width = 340, Height = 452, Margin = new Thickness(0, 4, 0, 4) };
+            Canvas cv = new Canvas { Width = 340, Height = 452, Margin = new Thickness(0, 0, 0, 4) };
             Brush panelLine = BrushOf("#2D6CDF");
-            cv.Children.Add(Place(new Rectangle { Width = 340, Height = 452, RadiusX = 24, RadiusY = 24, Fill = BrushOf("#202327"), Stroke = BrushOf("#3A3F46"), StrokeThickness = 2 }, 0, 0));
+            boxFrame = new Rectangle { Width = 340, Height = 452, RadiusX = 24, RadiusY = 24, Fill = BrushOf("#202327"), Stroke = FrameOff, StrokeThickness = 3 };
+            cv.Children.Add(Place(boxFrame, 0, 0));
             cv.Children.Add(Place(Panel(166, 82, panelLine), 12, 12));     // molettes
             cv.Children.Add(Place(Panel(166, 250, panelLine), 12, 104));   // 8 boutons
             cv.Children.Add(Place(Panel(138, 88, panelLine), 190, 104));   // plaque
@@ -280,7 +437,7 @@ namespace PxnCb1
             cv.Children.Add(Text("ABS", 52, 72, 10, 0.8, FontWeights.Bold));
             cv.Children.Add(Text("TC", 138, 72, 10, 0.8, FontWeights.Bold));
             cv.Children.Add(Place(new Ellipse { Width = 46, Height = 46, Fill = BrushOf("#111315"), Stroke = KnobRim, StrokeThickness = 2, IsHitTestVisible = false }, 233, 295));
-            cv.Children.Add(Text("JOYSTICK", 256, 368, 9, 0.6, FontWeights.Normal));
+            cv.Children.Add(Text("JOYSTICK", 259, 377, 9, 0.6, FontWeights.Normal));
             for (int i = 0; i < 4; i++)
             {
                 double x = 44 + i * 78;
@@ -377,11 +534,13 @@ namespace PxnCb1
             overlay.Refresh();
             bool deviceOnly = S.LedSource == Cb1Engine.SrcDevice;
             gamePanel.IsEnabled = !deviceOnly;
+            paused.Visibility = deviceOnly ? Visibility.Visible : Visibility.Collapsed;
             reactive.IsEnabled = !deviceOnly;
 
             baseSwatch.Background = BrushOf((S.R << 16) | (S.G << 8) | S.B);
             int shown = E.ShownColor;
             preview.Background = shown < 0 ? Brushes.Transparent : BrushOf(shown);
+            boxFrame.Stroke = shown <= 0 ? FrameOff : preview.Background;   // the drawing lights up like the real box
 
             string[] toggled = E.ActiveToggles();
             bool blinkOn = DateTime.Now.Millisecond < 500;
@@ -424,14 +583,7 @@ namespace PxnCb1
             Cb1Control last = Cb1Layout.Find(E.LastControl);
             lastCtl.Text = Loc.T("lastCtl") + (last == null ? Loc.T("lastNone") : Loc.Control(last));
 
-            List<string> lines = new List<string>();
-            lock (E.Lock)
-                foreach (Cb1Rule r in S.Rules)
-                {
-                    Cb1Control c = Cb1Layout.Find(r.Id);
-                    lines.Add("• " + (c == null ? r.Id : Loc.Control(c)) + Loc.T("sep") + Loc.T("a." + r.Action) + " (#" + (r.Color ?? "").TrimStart('#').ToUpperInvariant() + ")");
-                }
-            rulesText.Text = lines.Count == 0 ? Loc.T("noRules") : Loc.T("rules") + "\n" + string.Join("\n", lines);
+            RefreshRules();
 
             if (E.DemoRunning) gameStatus.Text = Loc.T("demoRunning");
             else
@@ -441,8 +593,6 @@ namespace PxnCb1
                 else if (g.Launched) gameStatus.Text = Loc.T("gameDetected") + g.Game;
                 else gameStatus.Text = string.IsNullOrEmpty(g.Game) ? Loc.T("noGame") : Loc.F("noGameLast", g.Game);
             }
-
-            if (dirty && (DateTime.Now - dirtySince).TotalSeconds > 1) FlushSave();
         }
 
         // ---------- fenêtre de réglage d'une commande ----------
