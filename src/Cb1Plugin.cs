@@ -14,8 +14,8 @@ using GameReaderCommon;
 using SimHub.Plugins;
 using Expression = System.Linq.Expressions.Expression;   // not System.Windows.Expression
 
-[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.4.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.4.0.0")]
 [assembly: System.Reflection.AssemblyTitle("CB1 Cockpit LEDs")]
 [assembly: System.Reflection.AssemblyProduct("CB1 Cockpit LEDs")]
 
@@ -33,6 +33,7 @@ namespace PxnCb1
         public Cb1Engine Engine;
         long lastGame;   // Stopwatch.GetTimestamp()
         long engineOffSince;   // same clock, 0 = engine running or ignition off
+        bool shiftOn;
 
         // Running plugin instance, for the SimHub device extension (which outlives plugin reloads).
         static volatile Cb1LedsPlugin current;
@@ -133,7 +134,7 @@ namespace PxnCb1
                 g.Launched = data.GameRunning;
                 g.Game = data.GameName ?? "";
                 StatusDataBase d = data.NewData;
-                if (!g.Running) engineOffSince = 0;
+                if (!g.Running) { engineOffSince = 0; shiftOn = false; }
                 if (g.Running && d != null)
                 {
                     g.StartSet = F.StartLightsSet(d); g.StartGo = F.StartLightsGo(d);
@@ -153,6 +154,10 @@ namespace PxnCb1
                     bool empty = F.MaxFuel(d) > 0 && g.FuelPct < 1;   // no tank size: fuel level unknown
                     // The rpm check covers games that report the ignition but not "engine started"
                     g.EngineOff = SteadyEngineOff(!empty && F.EngineIgnitionOn(d) >= 1 && F.EngineStarted(d) < 1 && F.Rpms(d) < 100, now) ? 1 : 0;
+                    double redline = F.CarSettings_CurrentGearRedLineRPM(d);
+                    if (!(redline > 0)) redline = F.CarSettings_RedLineRPM(d);
+                    shiftOn = Cb1Engine.ShiftNow(F.Rpms(d), redline, F.MaxRpm(d), d.Gear, F.CarSettings_MaxGears(d), Settings.ShiftPercent, shiftOn);
+                    g.Shift = shiftOn ? 1 : 0;
                     g.Park = F.ParkingBrakeActive(d);
                     if (g.Park < 1 && (Settings.GPark || (Settings.OverlayOn && Settings.OverlayCarState)))
                     {
@@ -281,6 +286,10 @@ namespace PxnCb1
         public static readonly Func<StatusDataBase, double> MaxFuel = Get("MaxFuel");
         public static readonly Func<StatusDataBase, double> EngineStarted = Get("EngineStarted");
         public static readonly Func<StatusDataBase, double> Rpms = Get("Rpms");
+        public static readonly Func<StatusDataBase, double> MaxRpm = Get("MaxRpm");
+        public static readonly Func<StatusDataBase, double> CarSettings_CurrentGearRedLineRPM = Get("CarSettings_CurrentGearRedLineRPM");
+        public static readonly Func<StatusDataBase, double> CarSettings_RedLineRPM = Get("CarSettings_RedLineRPM");
+        public static readonly Func<StatusDataBase, double> CarSettings_MaxGears = Get("CarSettings_MaxGears");
         public static readonly Func<StatusDataBase, double> ParkingBrakeActive = Get("ParkingBrakeActive");
 
         internal static Func<StatusDataBase, double> Get(string name)

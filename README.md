@@ -19,7 +19,7 @@ Plugin SimHub pour l'éclairage du boîtier de boutons PXN CB1. · Plugin de Sim
 ### What it does
 - **Base colour and effects**: any colour, brightness 0–8, static, breathing, rainbow or blink.
 - **Button reactions**: click a control on the drawing of the box and give it a colour and an animation (flash, pulse, hold, blink while active, toggle). Every control is supported: the 8 buttons, ENGINE START, ESC/ENTER, the joystick, the ABS/TC knobs (turn and push), the switch under the red cover and the 4 bottom switches.
-- **Game colours** (every game SimHub supports): start lights, pit limiter, flags (yellow, blue, chequered, red, black, white, green), turn signals and hazards, ABS / traction control, low fuel, parking brake. Off by default: car alongside (spotter), DRS available, ignition on with the engine off (also pulses ENGINE START on the overlay). Each colour can be changed, and each option has its own ▶ demo.
+- **Game colours** (every game SimHub supports): start lights, pit limiter, flags (yellow, blue, chequered, red, black, white, green), turn signals and hazards, ABS / traction control, low fuel, parking brake. Off by default: shift light, car alongside (spotter), DRS available, ignition on with the engine off (also pulses ENGINE START on the overlay). Each colour can be changed, and each option has its own ▶ demo.
 - The drawing shows live what you press: white = pressed, red outline = engaged / current switch position.
 - **SimHub device**: the CB1 also shows up as a "PXN CB1" device under SimHub › Devices, so SimHub's own LED effects can drive it, alone or combined with this plugin.
 - **On-screen overlay**: the CB1 drawn over your game with your own label next to each control, so you no longer have to remember what you mapped. One set of labels per game, picked automatically.
@@ -43,6 +43,7 @@ Note: the CB1 lights all its buttons with **one** colour at a time: per-button c
 | Magenta | car alongside, left or right (option off by default) |
 | Orange, fast flicker | ABS working (braking) |
 | Cyan, fast flicker | traction control working (wheelspin) |
+| Red, steady, for an instant | shift light: time to shift up (option off by default; set between 80 and 100 % of the redline SimHub has for the car, never in the last gear) |
 | Green, fast blink | DRS available (option off by default) |
 | Red, slow pulse | low fuel |
 | Dark red | parking brake (if the game reports it) |
@@ -96,7 +97,7 @@ Windows 10/11, SimHub 9.11.8 or later (tested with 9.13.11; some game signals ne
 ### Ce que fait le plugin
 - **Couleur de base et effets** : n'importe quelle couleur, luminosité 0 à 8, fixe, respiration, arc-en-ciel ou clignotement.
 - **Réactions aux boutons** : clique sur une commande du boîtier dessiné et donne-lui une couleur et une animation (flash, pulsation, maintien, clignote tant qu'actif, bascule). Toutes les commandes sont gérées : les 8 boutons, ENGINE START, ESC/ENTER, le joystick, les molettes ABS/TC (crans et appui), l'interrupteur sous le capot rouge et les 4 interrupteurs du bas.
-- **Couleurs selon le jeu** (tous les jeux reconnus par SimHub) : feux de départ, limiteur des stands, drapeaux (jaune, bleu, damier, rouge, noir, blanc, vert), clignotants et warnings, ABS / antipatinage, alerte carburant, frein de parc. Désactivés par défaut : voiture à côté (spotter), DRS disponible, contact mis avec le moteur éteint (fait aussi pulser ENGINE START sur l'overlay). Chaque couleur se change, et chaque option a sa démo ▶.
+- **Couleurs selon le jeu** (tous les jeux reconnus par SimHub) : feux de départ, limiteur des stands, drapeaux (jaune, bleu, damier, rouge, noir, blanc, vert), clignotants et warnings, ABS / antipatinage, alerte carburant, frein de parc. Désactivés par défaut : shift light, voiture à côté (spotter), DRS disponible, contact mis avec le moteur éteint (fait aussi pulser ENGINE START sur l'overlay). Chaque couleur se change, et chaque option a sa démo ▶.
 - Le dessin montre en direct ce que tu actionnes : blanc = appuyé, contour rouge = enclenché / position actuelle.
 - **Appareil SimHub** : le CB1 apparaît aussi comme appareil « PXN CB1 » dans SimHub › Devices, pour que les effets LED de SimHub puissent le piloter, seuls ou combinés avec ce plugin.
 - **Overlay à l'écran** : le CB1 affiché par-dessus le jeu, avec ta propre étiquette à côté de chaque commande, pour ne plus avoir à retenir ce que tu as configuré. Un jeu d'étiquettes par jeu, choisi automatiquement.
@@ -120,6 +121,7 @@ Windows 10/11, SimHub 9.11.8 or later (tested with 9.13.11; some game signals ne
 | Magenta | voiture à côté, à gauche ou à droite (option désactivée par défaut) |
 | Orange, scintillement rapide | l'ABS travaille (freinage) |
 | Cyan, scintillement rapide | l'antipatinage travaille (les roues patinent) |
+| Rouge fixe, un instant | shift light : monter un rapport (option désactivée par défaut ; réglable de 80 à 100 % de la zone rouge que SimHub a pour la voiture, jamais sur le dernier rapport) |
 | Vert, clignotement rapide | DRS disponible (option désactivée par défaut) |
 | Rouge, pulsation lente | carburant bas |
 | Rouge foncé | frein de parc (si le jeu le transmet) |
@@ -171,7 +173,7 @@ Windows 10/11, SimHub 9.11.8 ou plus récent (testé avec 9.13.11 ; certains sig
 ### Qué hace
 - **Color base y efectos**: cualquier color, brillo 0–8, fijo, respiración, arcoíris o parpadeo.
 - **Reacciones a los botones**: haz clic en un control del dibujo de la caja y dale un color y una animación (destello, pulso, mantener, parpadea mientras está activo, alternar). Todos los controles: los 8 botones, ENGINE START, ESC/ENTER, el joystick, las ruedas ABS/TC (giro y pulsación), el interruptor bajo la tapa roja y los 4 interruptores inferiores.
-- **Colores según el juego** (todos los juegos compatibles con SimHub): semáforo de salida, limitador de boxes, banderas (amarilla, azul, a cuadros, roja, negra, blanca, verde), intermitentes y warnings, ABS / control de tracción, combustible bajo, freno de mano. Desactivados por defecto: coche al lado (spotter), DRS disponible, contacto dado con el motor apagado (también hace pulsar ENGINE START en el overlay). Cada color se puede cambiar y cada opción tiene su demo ▶.
+- **Colores según el juego** (todos los juegos compatibles con SimHub): semáforo de salida, limitador de boxes, banderas (amarilla, azul, a cuadros, roja, negra, blanca, verde), intermitentes y warnings, ABS / control de tracción, combustible bajo, freno de mano. Desactivados por defecto: shift light, coche al lado (spotter), DRS disponible, contacto dado con el motor apagado (también hace pulsar ENGINE START en el overlay). Cada color se puede cambiar y cada opción tiene su demo ▶.
 - El dibujo muestra en directo lo que pulsas: blanco = pulsado, contorno rojo = activado / posición actual.
 - **Dispositivo SimHub**: el CB1 también aparece como dispositivo «PXN CB1» en SimHub › Devices, para que los efectos LED de SimHub puedan controlarlo, solos o combinados con este plugin.
 - **Overlay en pantalla**: el CB1 dibujado sobre el juego, con tu propia etiqueta junto a cada control, para no tener que recordar lo que has asignado. Un juego de etiquetas por juego, elegido automáticamente.
@@ -195,6 +197,7 @@ Nota: el CB1 ilumina todos sus botones con **un solo** color a la vez; no es pos
 | Magenta | coche al lado, a izquierda o derecha (opción desactivada por defecto) |
 | Naranja, parpadeo rápido | el ABS actúa (frenada) |
 | Cian, parpadeo rápido | el control de tracción actúa (las ruedas patinan) |
+| Rojo fijo, un instante | shift light: subir una marcha (opción desactivada por defecto; ajustable del 80 al 100 % de la zona roja que SimHub tiene para el coche, nunca en la última marcha) |
 | Verde, parpadeo rápido | DRS disponible (opción desactivada por defecto) |
 | Rojo, pulso lento | poco combustible |
 | Rojo oscuro | freno de mano (si el juego lo transmite) |

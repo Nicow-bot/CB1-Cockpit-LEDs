@@ -56,7 +56,7 @@ namespace PxnCb1
             { "game", new[] { "Couleurs selon le jeu", "Game colours", "Colores según el juego" } },
             { "gameOn", new[] { "Activer (avec tous les jeux reconnus par SimHub)", "Enable (works with every game SimHub supports)", "Activar (con todos los juegos compatibles con SimHub)" } },
             { "gameHelp", new[] { "Clique sur une pastille pour changer sa couleur, sur ▶ pour l'essayer sur le CB1.", "Click a swatch to change its colour, ▶ to try it on the CB1.", "Haz clic en una muestra para cambiar su color, en ▶ para probarlo en el CB1." } },
-            { "demo", new[] { "Démo complète (24 s, sans jeu)", "Full demo (24 s, no game needed)", "Demo completa (24 s, sin juego)" } },
+            { "demo", new[] { "Démo complète (25 s, sans jeu)", "Full demo (25 s, no game needed)", "Demo completa (25 s, sin juego)" } },
             { "try", new[] { "Essayer sur le CB1", "Try it on the CB1", "Probar en el CB1" } },
             { "demoRunning", new[] { "Démo en cours…", "Demo running…", "Demo en curso…" } },
             { "waitSimhub", new[] { "En attente des données de SimHub.", "Waiting for SimHub data.", "Esperando datos de SimHub." } },
@@ -114,6 +114,9 @@ namespace PxnCb1
             { "GFuel", new[] { "Alerte carburant", "Low fuel warning", "Alerta de combustible" } },
             { "GPark", new[] { "Frein de parc", "Parking brake", "Freno de mano" } },
             { "GSpot", new[] { "Voiture à côté (spotter)", "Car alongside (spotter)", "Coche al lado (spotter)" } },
+            { "GShift", new[] { "Shift light (monter un rapport)", "Shift light (time to shift up)", "Shift light (subir una marcha)" } },
+            { "shiftAt", new[] { "S'allume à {0} % de la zone rouge", "Lights up at {0} % of the redline", "Se enciende al {0} % de la zona roja" } },
+            { "shiftHelp", new[] { "Tout le boîtier prend cette couleur quand il est temps de passer le rapport supérieur. La zone rouge est celle de la voiture dans SimHub : tu peux la changer dans les réglages de voiture de SimHub. Rien ne s'allume sur le dernier rapport. Les drapeaux, le limiteur et le spotter passent avant.", "The whole box takes this colour when it is time to shift up. The redline is the one SimHub has for the car: you can change it in SimHub's car settings. Nothing lights up in the last gear. Flags, pit limiter and spotter come first.", "Toda la caja toma este color cuando hay que subir de marcha. La zona roja es la que SimHub tiene para el coche: puedes cambiarla en los ajustes de coche de SimHub. No se enciende en la última marcha. Las banderas, el limitador y el spotter tienen prioridad." } },
             { "GDrs", new[] { "DRS disponible", "DRS available", "DRS disponible" } },
             { "GEngine", new[] { "Contact mis, moteur éteint", "Ignition on, engine off", "Contacto dado, motor apagado" } },
 
@@ -133,6 +136,7 @@ namespace PxnCb1
             { "c.FlagWhite", new[] { "drapeau blanc", "white flag", "bandera blanca" } },
             { "c.FlagGreen", new[] { "drapeau vert", "green flag", "bandera verde" } },
             { "c.Spot", new[] { "voiture à côté", "car alongside", "coche al lado" } },
+            { "c.Shift", new[] { "shift light", "shift light", "shift light" } },
             { "c.Drs", new[] { "DRS disponible", "DRS available", "DRS disponible" } },
             { "c.Engine", new[] { "moteur à démarrer", "engine to start", "motor por arrancar" } },
 

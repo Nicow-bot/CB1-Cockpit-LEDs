@@ -121,7 +121,8 @@ namespace PxnCb1
         public int Speed = 5;
         public bool Reactive = true, GameOn = true;
         public bool GStart = true, GPit = true, GFlags = true, GBlink = true, GAbsTc = true, GFuel = true, GPark = true;
-        public bool GEngine, GSpot, GDrs;   // off by default: ignition on with the engine off, car alongside, DRS available
+        public bool GEngine, GSpot, GDrs, GShift;   // off by default: ignition on with the engine off, car alongside, DRS available, shift light
+        public int ShiftPercent = 98;               // shift light: % of the redline set in SimHub for this car
         public Dictionary<string, string> Colors = new Dictionary<string, string>();   // couleurs du jeu choisies
         public List<Cb1Rule> Rules = new List<Cb1Rule>();
         public string Lang = "auto";
@@ -148,6 +149,7 @@ namespace PxnCb1
         public double StartSet, StartGo, PitLim, Checkered, Yellow, Blue, Left, Right, Hazard, Abs, Tc, FuelAlert, FuelPct, Park;
         public double EngineOff;   // 1 = ignition on, engine not running
         public double FlagRed, FlagBlack, FlagWhite, FlagGreen, CarNear, DrsReady, DrsOn;
+        public double Shift;       // 1 = time to shift up (see Cb1Engine.ShiftNow)
         public double BlackAt, WhiteAt, GreenAt;   // engine time when the flag came out, set by SetGame
         // Only shown on the overlay
         public double Lights, HighBeam, LightFlash, RainLight, Wipers, Cruise, Ignition;
@@ -168,11 +170,13 @@ namespace PxnCb1
         // Options de jeu et leurs couleurs réglables, avec les valeurs par défaut.
         public static readonly string[][] GameColorKeys = {
             new[] { "GStart", "StartSet", "StartGo" }, new[] { "GPit", "Pit" }, new[] { "GFlags", "Yellow", "Blue", "Checkered", "FlagRed", "FlagBlack", "FlagWhite", "FlagGreen" },
-            new[] { "GBlink", "Blink" }, new[] { "GSpot", "Spot" }, new[] { "GAbsTc", "Abs", "Tc" }, new[] { "GDrs", "Drs" }, new[] { "GFuel", "Fuel" }, new[] { "GPark", "Park" }, new[] { "GEngine", "Engine" } };
+            new[] { "GShift", "Shift" }, new[] { "GBlink", "Blink" }, new[] { "GSpot", "Spot" }, new[] { "GAbsTc", "Abs", "Tc" }, new[] { "GDrs", "Drs" }, new[] { "GFuel", "Fuel" }, new[] { "GPark", "Park" }, new[] { "GEngine", "Engine" } };
         public static readonly Dictionary<string, string> DefaultColors = new Dictionary<string, string> {
             { "StartSet", "FF0000" }, { "StartGo", "00FF00" }, { "Pit", "A000FF" }, { "Yellow", "FFC800" }, { "Blue", "003CFF" },
             { "Checkered", "FFFFFF" }, { "Blink", "FF5A00" }, { "Abs", "FF7800" }, { "Tc", "00DCFF" }, { "Fuel", "FF0000" }, { "Park", "780000" }, { "Engine", "FF0080" },
-            { "FlagRed", "FF0000" }, { "FlagBlack", "FF0000" }, { "FlagWhite", "FFFFFF" }, { "FlagGreen", "00FF00" }, { "Spot", "FF00FF" }, { "Drs", "00FF50" } };
+            { "FlagRed", "FF0000" }, { "FlagBlack", "FF0000" }, { "FlagWhite", "FFFFFF" }, { "FlagGreen", "00FF00" }, { "Spot", "FF00FF" }, { "Drs", "00FF50" }, { "Shift", "FF0000" } };
+
+        public const int ShiftMin = 80, ShiftMax = 100;
 
         [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint p);
         [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint p);
@@ -720,6 +724,7 @@ namespace PxnCb1
                 if (demo ? signal : t - lastBlinkOn < 0.9) return Blink(t, 0.4) ? ParseHex(GetColor("Blink")) : 0;
             }
             if ((demo || s.GSpot) && g.CarNear >= 1) return ParseHex(GetColor("Spot"));
+            if ((demo || s.GShift) && g.Shift >= 1) return ParseHex(GetColor("Shift"));   // steady: it only lasts an instant
             if (demo || s.GAbsTc)
             {
                 if (g.Abs >= 1) return Blink(t, 0.12) ? ParseHex(GetColor("Abs")) : 0;
@@ -740,7 +745,22 @@ namespace PxnCb1
             return -1;
         }
 
-        // Démo sans jeu : complète (24 s) ou d'une seule option (3 à 7 s).
+        // Time to shift up? percent: % of the redline. wasOn: the light is on, it then goes off a little lower so that it does
+        // not flicker around the threshold. Never in neutral or reverse, nor in the last gear. SimHub may only know the gears
+        // already used: below 4, the number of gears is not trusted.
+        public static bool ShiftNow(double rpm, double redline, double maxRpm, string gear, double maxGears, int percent, bool wasOn)
+        {
+            int n;
+            if (!int.TryParse(gear, NumberStyles.Integer, CultureInfo.InvariantCulture, out n) || n < 1) return false;
+            if (maxGears >= 4 && n >= maxGears) return false;
+            if (!(redline > 0)) redline = maxRpm * 0.95;              // SimHub's own default
+            else if (maxRpm > 0 && redline > maxRpm) redline = maxRpm;   // it could never be reached
+            if (!(redline > 0)) return false;
+            double at = Math.Max(ShiftMin, Math.Min(ShiftMax, percent)) - (wasOn ? 1.5 : 0);
+            return rpm >= redline * at / 100;
+        }
+
+        // Démo sans jeu : complète (25 s) ou d'une seule option (3 à 7 s).
         static GameSnap DemoSnap(double e, string key)
         {
             GameSnap h = new GameSnap { Running = true, Game = "Démo" };
@@ -758,12 +778,13 @@ namespace PxnCb1
                 else if (e < 13) h.Checkered = 1;
                 else if (e < 14.5) h.Left = 1;
                 else if (e < 15.5) h.CarNear = 1;
-                else if (e < 16.5) h.Abs = 1;
-                else if (e < 17.5) h.Tc = 1;
-                else if (e < 19) h.DrsReady = 1;
-                else if (e < 20.5) h.FuelAlert = 1;
-                else if (e < 21.5) h.Park = 1;
-                else if (e < 24) h.EngineOff = 1;
+                else if (e < 16.5) h.Shift = 1;
+                else if (e < 17.5) h.Abs = 1;
+                else if (e < 18.5) h.Tc = 1;
+                else if (e < 20) h.DrsReady = 1;
+                else if (e < 21.5) h.FuelAlert = 1;
+                else if (e < 22.5) h.Park = 1;
+                else if (e < 25) h.EngineOff = 1;
                 else return null;
                 return h;
             }
@@ -803,6 +824,7 @@ namespace PxnCb1
                     else h.FlagGreen = 1;
                     break;
                 case "GSpot": if (e >= 3) return null; h.CarNear = 1; break;
+                case "GShift": if (e >= 3) return null; h.Shift = e % 1.2 < 0.6 ? 1 : 0; break;   // like three gear changes
                 case "GDrs": if (e >= 4) return null; if (e < 2.5) h.DrsReady = 1; else h.DrsOn = 1; break;
                 case "GBlink": if (e >= 3) return null; h.Left = 1; break;
                 case "GAbsTc": if (e >= 3) return null; if (e < 1.5) h.Abs = 1; else h.Tc = 1; break;

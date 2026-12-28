@@ -307,8 +307,30 @@ namespace PxnCb1
             tools.Children.Add(play);
             DockPanel.SetDock(tools, Dock.Right);
             dp.Children.Add(tools);
-            dp.Children.Add(OptionBox(key, Loc.T(key)));
-            return dp;
+            CheckBox box = OptionBox(key, Loc.T(key));
+            if (key != "GShift") { dp.Children.Add(box); return dp; }
+            dp.Children.Add(Cb1Look.WithHelp(box, Loc.T("shiftHelp")));
+            StackPanel both = new StackPanel();
+            both.Children.Add(dp);
+            both.Children.Add(ShiftRow(box));
+            return both;
+        }
+
+        // When the shift light comes on; greyed out while the option is off
+        UIElement ShiftRow(CheckBox option)
+        {
+            DockPanel row = new DockPanel { Margin = new Thickness(26, 0, 0, 5), IsEnabled = S.GShift };
+            TextBlock text = new TextBlock { Width = 215, FontSize = 11.5, Opacity = 0.8, VerticalAlignment = VerticalAlignment.Center };
+            Slider at = new Slider { Minimum = Cb1Engine.ShiftMin, Maximum = Cb1Engine.ShiftMax, TickFrequency = 1, IsSnapToTickEnabled = true, SmallChange = 1, LargeChange = 1, VerticalAlignment = VerticalAlignment.Center };
+            at.Value = Math.Max(Cb1Engine.ShiftMin, Math.Min(Cb1Engine.ShiftMax, S.ShiftPercent));
+            text.Text = Loc.F("shiftAt", (int)at.Value);
+            at.ValueChanged += delegate { S.ShiftPercent = (int)Math.Round(at.Value); text.Text = Loc.F("shiftAt", S.ShiftPercent); Changed(); };
+            option.Checked += delegate { row.IsEnabled = true; };
+            option.Unchecked += delegate { row.IsEnabled = false; };
+            DockPanel.SetDock(text, Dock.Left);
+            row.Children.Add(text);
+            row.Children.Add(at);
+            return row;
         }
 
         // One line per flag: colour, name, ▶; in two columns
